@@ -552,6 +552,8 @@ pub fn run() {
             session_store::session_set_pinned,
             session_store::session_set_linked_work_item,
             session_store::session_set_env,
+            session_env::global_env_get,
+            session_env::global_env_set,
             session_store::session_set_in_flight,
             session_store::session_list_in_flight,
             session_store::session_take_in_flight,

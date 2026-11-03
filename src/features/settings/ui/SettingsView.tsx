@@ -2,6 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings";
+import {
+  globalEnvLoadFailed,
+  loadGlobalEnv,
+  saveGlobalEnv,
+  useGlobalEnv,
+} from "../../sessions/model/globalEnv";
+import {
+  sameSessionEnv,
+  sessionEnvFromRows,
+  type SessionEnvRow,
+} from "../../sessions/model/sessionEnv";
+import {
+  EnvVarsEditor,
+  envEditorRows,
+} from "../../sessions/ui/EnvVarsEditor";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
   ArrowDownCircle,
@@ -692,6 +707,7 @@ export function SettingsView({
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
               ) : null}
+              {section === "environment" ? <EnvironmentPage /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
                   cwd={cwd}
@@ -4537,6 +4553,113 @@ function formatDate(value: number): string {
   } catch {
     return "";
   }
+}
+
+/** Variables every agent process starts with, under each session's own. */
+function EnvironmentPage() {
+  const stored = useGlobalEnv();
+  const [loadError, setLoadError] = useState("");
+  const [rows, setRows] = useState<SessionEnvRow[] | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<{ error: boolean; text: string }>();
+
+  useEffect(() => {
+    void loadGlobalEnv().then(() => {
+      // A failed load leaves the store empty; editing it would erase them.
+      setLoadError(
+        globalEnvLoadFailed()
+          ? "The saved variables could not be decrypted. Check that MonoCode may use its keychain entry, then reopen this page."
+          : "",
+      );
+    });
+  }, []);
+
+  const editing = rows ?? (stored ? envEditorRows(stored) : null);
+  const result = editing ? sessionEnvFromRows(editing) : null;
+  const changed =
+    result?.env !== undefined
+      ? !sameSessionEnv(result.env, stored ?? {})
+      : rows !== null;
+
+  const save = () => {
+    if (!result) return;
+    if (result.error !== undefined) {
+      setStatus({ error: true, text: result.error });
+      return;
+    }
+    setSaving(true);
+    void saveGlobalEnv(result.env).then(
+      () => {
+        setRows(null);
+        setStatus({
+          error: false,
+          text: "Saved. Each agent picks them up when its next turn starts.",
+        });
+      },
+      (error: unknown) =>
+        setStatus({ error: true, text: `Could not save: ${String(error)}` }),
+    ).finally(() => setSaving(false));
+  };
+
+  return (
+    <Group
+      id="global-env"
+      title="Global environment variables"
+      description="Every agent process starts with these, in every project. A conversation's own variable with the same name replaces the global one. They are stored encrypted, with the key in the system keychain."
+    >
+      <div className="flex flex-col gap-3 p-4 text-[12px]">
+        {loadError ? (
+          <span role="alert" className="text-[11px] text-red-400">
+            {loadError}
+          </span>
+        ) : editing ? (
+          <EnvVarsEditor
+            rows={editing}
+            onRowsChange={(next) => {
+              setRows(next);
+              setStatus(undefined);
+            }}
+            revealed={revealed}
+            onRevealedChange={setRevealed}
+          />
+        ) : (
+          <span className="text-content/45">Loading…</span>
+        )}
+        <div className="flex items-center justify-end gap-3">
+          {status ? (
+            <span
+              role={status.error ? "alert" : "status"}
+              className={`mr-auto text-[11px] ${
+                status.error ? "text-red-400" : "text-content/45"
+              }`}
+            >
+              {status.text}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            disabled={!changed || saving || !!loadError}
+            onClick={() => {
+              setRows(null);
+              setStatus(undefined);
+            }}
+            className="rounded-md px-3 py-1.5 hover:bg-content/8 active:scale-[0.97] disabled:opacity-40 disabled:hover:bg-transparent"
+          >
+            Revert
+          </button>
+          <button
+            type="button"
+            disabled={!changed || saving || !!loadError}
+            onClick={save}
+            className="rounded-md bg-accent px-3 py-1.5 font-medium text-white hover:brightness-110 active:scale-[0.97] disabled:opacity-40"
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+    </Group>
+  );
 }
 
 /** Monos on or off, and each Mono the user has. */

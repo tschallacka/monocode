@@ -638,6 +638,7 @@ describe("settings navigation", () => {
       "keybindings",
       "chat",
       "providers",
+      "environment",
       "mcp",
       "skills",
       "monos",

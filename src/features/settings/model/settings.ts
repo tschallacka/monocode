@@ -25,6 +25,7 @@ export type SettingsSectionId =
   | "keybindings"
   | "chat"
   | "providers"
+  | "environment"
   | "mcp"
   | "skills"
   | "monos"
@@ -102,6 +103,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "account sign in login model harness claude codex gemini cli default hooks",
   },
   {
+    id: "environment",
+    group: "agents",
+    label: "Environment",
+    description:
+      "Variables every agent starts with, so its commands can use them.",
+    keywords: "env environment variables secret token api key export shell",
+  },
+  {
     id: "mcp",
     group: "agents",
     label: "MCP",
@@ -174,6 +183,12 @@ export type SettingsEntry = {
 };
 
 export const SETTINGS_INDEX: SettingsEntry[] = [
+  {
+    id: "global-env",
+    section: "environment",
+    label: "Global environment variables",
+    keywords: "env variables secret token api key export shell agent process",
+  },
   {
     id: "remote-machines",
     section: "connections",
