@@ -577,6 +577,11 @@ import {
 } from "../features/sessions/data/sessionStore";
 import { SessionEnvDialog } from "../features/sessions/ui/SessionEnvDialog";
 import type { SessionEnv } from "../features/sessions/model/sessionEnv";
+import {
+  agentEnv,
+  globalEnvSnapshot,
+  loadGlobalEnv,
+} from "../features/sessions/model/globalEnv";
 import { rememberLoadedSession } from "../features/sessions/data/sessionCache";
 import {
   TranscriptPool,
@@ -1247,6 +1252,9 @@ function Workspace({
   // What the overview's Changes tab was last asked to show.
   const [monoChangesRequest, setMonoChangesRequest] =
     useState<MonoChangesRequest>({});
+  useEffect(() => {
+    void loadGlobalEnv();
+  }, []);
   useEffect(() => {
     const listening = listen<string>(
       ARTIFACT_DELETED_EVENT,
@@ -8666,7 +8674,9 @@ function Workspace({
               return;
             }
           }
-          const sendTurn = (text: string, turnAttachments = prepared) =>
+          // Loaded at startup, so this only waits if a turn beats that load;
+          // otherwise the turn queues in the same tick as before.
+          const sendTurn = async (text: string, turnAttachments = prepared) =>
             sendHarnessTurn({
               harness: current.harness,
               sessionId,
@@ -8675,7 +8685,10 @@ function Workspace({
               modelSettings: current.modelSettings,
               providerAccountId,
               runtimeMode: current.runtimeMode,
-              env: current.env ?? {},
+              env: agentEnv(
+                globalEnvSnapshot() ?? (await loadGlobalEnv()),
+                current.env,
+              ),
               ephemeral: current.ephemeral === true,
               codexStore: mono ? "mono" : undefined,
               intent: intent === "orchestrate" ? "plan" : intent,

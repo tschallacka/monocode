@@ -12,6 +12,7 @@ import {
   Palette,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   type IconComponent,
 } from "../../shared/ui/icons";
 import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
@@ -27,6 +28,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   keybindings: Keyboard,
   chat: MessageSquare,
   providers: Bot,
+  environment: Terminal,
   mcp: Globe,
   skills: Sparkles,
   monos: Ghost,

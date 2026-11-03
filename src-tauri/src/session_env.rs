@@ -1,6 +1,8 @@
 //! A session's environment variables are often credentials, so the store keeps
 //! them sealed with AES-256-GCM. The key lives in the system credential store,
 //! never beside the database, and is read only once a session has variables.
+//! Global variables, which every session starts with, are sealed the same way
+//! in a file of their own.
 
 use std::sync::Mutex;
 
@@ -39,6 +41,63 @@ pub(crate) fn validate(env: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+const GLOBAL_FILE: &str = "global-env";
+
+/// Variables every agent starts with. No file means none, and is read without
+/// the credential store, so a person who never sets one is never prompted.
+#[tauri::command(async)]
+pub fn global_env_get(app: tauri::AppHandle) -> Result<Value, String> {
+    match std::fs::read_to_string(global_path(&app)?) {
+        Ok(sealed) => open(sealed.trim()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Value::Object(Default::default()))
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// An empty object removes the file rather than sealing nothing.
+#[tauri::command(async)]
+pub fn global_env_set(app: tauri::AppHandle, env: Value) -> Result<(), String> {
+    validate(&env)?;
+    let path = global_path(&app)?;
+    if env.as_object().is_some_and(|vars| vars.is_empty()) {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+            _ => Ok(()),
+        };
+    }
+    let sealed = seal(&env)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    write_private(&path, &sealed)
+}
+
+fn global_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join(GLOBAL_FILE))
+}
+
+/// Written beside and renamed over, so a crash never leaves half a file.
+fn write_private(path: &std::path::Path, contents: &str) -> Result<(), String> {
+    use std::io::Write;
+    let partial = path.with_extension("partial");
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&partial).map_err(|e| e.to_string())?;
+    file.write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&partial, path).map_err(|e| e.to_string())
 }
 
 /// The column value for `env`: a tagged, base64 nonce and ciphertext.
@@ -154,6 +213,27 @@ mod tests {
         assert!(!column.contains("s3cret"));
         assert!(!column.contains("API_TOKEN"));
         assert_eq!(open(&column).unwrap(), env);
+    }
+
+    #[test]
+    fn global_file_is_sealed_private_and_replaced_whole() {
+        let dir = std::env::temp_dir().join(format!("monocode-global-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(GLOBAL_FILE);
+        let env = json!({ "SHARED_TOKEN": "s3cret" });
+        write_private(&path, &seal(&env).unwrap()).unwrap();
+        write_private(&path, &seal(&env).unwrap()).unwrap();
+        let stored = std::fs::read_to_string(&path).unwrap();
+        assert!(!stored.contains("s3cret"));
+        assert_eq!(open(stored.trim()).unwrap(), env);
+        assert!(!path.with_extension("partial").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
