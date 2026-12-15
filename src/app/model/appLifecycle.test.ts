@@ -510,3 +510,28 @@ describe("remembering the terminal dock side across restarts", () => {
     expect(await lastSavedDockSide()).toBe("left");
   });
 });
+
+describe("unloading one window", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reaps only the unloading window's children, not other windows'", async () => {
+    const { reapWindowRuntime } = await import("./appLifecycle");
+    const windowA = newSession("cursor", "/alpha");
+    windowA.id = "a1";
+    const windowB = newSession("cursor", "/beta");
+    windowB.id = "b1";
+    const tabA = { ...newTab(windowA.id), id: "tab-a1" };
+
+    // Window B is open elsewhere; the unload of window A only gets A's data.
+    await reapWindowRuntime([windowA], [tabA]);
+
+    expect(killAllChildren).not.toHaveBeenCalled();
+    const forgotten = vi
+      .mocked(forgetHarnessSession)
+      .mock.calls.map(([, sessionId]) => sessionId);
+    expect(forgotten).toContain("a1");
+    expect(forgotten).not.toContain(windowB.id);
+  });
+});

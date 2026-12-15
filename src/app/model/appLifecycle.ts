@@ -498,7 +498,7 @@ export async function reapWindowRuntime(
   sessions: Session[],
   tabs: WorkspaceTab[],
   projectTerminals: ProjectTerminalDock[] = [],
-  includeAllChildren = true,
+  includeAllChildren = false,
 ): Promise<void> {
   await Promise.all(
     sessions.map((session) =>
