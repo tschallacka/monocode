@@ -15,6 +15,7 @@ import {
 import {
   isAgentTab,
   isChangesTab,
+  isBranchDiffTab,
   isCommitTab,
   isFilesystemTab,
   isModsTab,
@@ -161,6 +162,19 @@ export function surfaceTabPresentation(
       label: "Mods",
       iconName: "MODS",
       tooltip: "Claude Code mods running in this session",
+    };
+  }
+
+  if (isBranchDiffTab(file)) {
+    const base = file.branchDiff.base;
+    const name = base ? `Compare with ${base}` : "Branch Changes";
+    return {
+      name,
+      label: name,
+      iconName: "CHANGES",
+      tooltip: base
+        ? `Changes on this branch since it left ${base}`
+        : "Changes on this branch since it left the default branch",
     };
   }
 
