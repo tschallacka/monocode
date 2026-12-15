@@ -72,6 +72,7 @@ export const WORKSPACE_COMMANDS = [
   "git_commit_files",
   "git_commit_file_diff",
   "git_branch_compare",
+  "git_branch_remote",
   "git_staged_context",
   "git_range_context",
   "git_branches",
@@ -193,6 +194,8 @@ export class WorkspaceCommands {
         return this.gitCommitFileDiff(input.cwd, input.sha, input.relative, input.base);
       case "git_branch_compare":
         return this.gitBranchCompare(input.cwd, input.base);
+      case "git_branch_remote":
+        return this.gitBranchRemote(input.cwd, input.branch);
       case "git_staged_context":
         return this.gitStagedContext(input.cwd, input.paths);
       case "git_range_context":
@@ -734,6 +737,31 @@ export class WorkspaceCommands {
       .catch(() => { throw new Error(`${baseRef} shares no history with HEAD`); })).trim();
     const branch = (await this.gitCommand(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => "")).trim();
     return { base, baseRef, branch: branch || null, head, mergeBase };
+  }
+
+  /** The remote a branch lives on: its tracked remote and name, else origin under the same name. */
+  private async gitBranchRemote(cwd: unknown, branchInput: unknown) {
+    const quiet = (args: string[]) => this.gitCommand(cwd, args).then((out) => out.trim(), () => "");
+    let local: string;
+    if (typeof branchInput === "string" && branchInput.trim()) {
+      local = branchInput.trim();
+      if (local.startsWith("-") || !(await quiet(["check-ref-format", "--branch", local])))
+        throw new Error("Invalid branch name");
+    } else {
+      local = await quiet(["symbolic-ref", "--short", "-q", "HEAD"]);
+      if (!local) return null;
+    }
+    const trackedRemote = await quiet(["config", "--get", `branch.${local}.remote`]);
+    const tracked = trackedRemote && trackedRemote !== "." ? trackedRemote : "";
+    const merge = (await quiet(["config", "--get", `branch.${local}.merge`])).replace(/^refs\/heads\//, "");
+    const remotes = (await quiet(["remote"])).split("\n").map((name) => name.trim()).filter(Boolean);
+    const remote = tracked || (remotes.includes("origin") ? "origin" : remotes[0] ?? "");
+    if (!remote) return null;
+    const url = await quiet(["remote", "get-url", remote]);
+    if (!url) return null;
+    const branch = tracked && merge ? merge : local;
+    const published = Boolean(await quiet(["show-ref", "--verify", `refs/remotes/${remote}/${branch}`]));
+    return { remote, url, branch, published };
   }
 
   private async gitBlob(root: string, spec: string) {

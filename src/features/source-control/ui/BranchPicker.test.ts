@@ -17,14 +17,22 @@ vi.mock("../../../platform/tauri/fs", () => ({
   gitStash: vi.fn(),
   isCheckoutBlockedByChanges: () => false,
   notifyGitChanged: vi.fn(),
+  gitBranchRemote: vi.fn(async () => null),
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
+vi.mock("../../../platform/tauri/clipboard", () => ({
+  copyText: vi.fn(async () => {}),
 }));
 
 import { BranchPicker } from "./BranchPicker";
 import {
   gitBranches,
+  gitBranchRemote,
   gitCheckout,
   gitCreateBranch,
 } from "../../../platform/tauri/fs";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { copyText } from "../../../platform/tauri/clipboard";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -69,6 +77,71 @@ it("autofocuses the branch search input only once the popover frame is visible",
   // the popover's pre-paint measure pass must never be where focus lands.
   expect(seenVisibility).not.toContain("hidden");
   expect(document.activeElement).toBe(input);
+});
+
+async function openBranchMenu(branch: string) {
+  act(() => root.render(createElement(BranchPicker, { cwd: "/repo", branch })));
+  await act(async () => {});
+  const trigger = container.querySelector("button")!;
+  await act(async () => {
+    trigger.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+  });
+  await act(async () => {});
+  const menu = document.querySelector<HTMLElement>(
+    '[role="menu"][aria-label="Branch actions"]',
+  );
+  expect(menu).not.toBeNull();
+  const item = (label: string) =>
+    [...menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (button) => button.textContent?.startsWith(label),
+    )!;
+  return { item };
+}
+
+it("right-click copies the branch name and opens it on the remote's site", async () => {
+  vi.mocked(gitBranchRemote).mockResolvedValue({
+    remote: "origin",
+    url: "git@git.emico.io:clients/shop.git",
+    branch: "ASANA-12/wadden",
+    published: true,
+  });
+  const { item } = await openBranchMenu("ASANA-12/wadden");
+  expect(gitBranchRemote).toHaveBeenCalledWith("/repo", "ASANA-12/wadden");
+
+  await act(async () => item("Copy branch name").click());
+  expect(copyText).toHaveBeenCalledWith("ASANA-12/wadden");
+
+  const again = await openBranchMenu("ASANA-12/wadden");
+  const open = again.item("Open branch on git.emico.io");
+  expect(open.disabled).toBe(false);
+  await act(async () => open.click());
+  expect(openUrl).toHaveBeenCalledWith(
+    "https://git.emico.io/clients/shop/-/tree/ASANA-12/wadden",
+  );
+
+  const third = await openBranchMenu("ASANA-12/wadden");
+  await act(async () => third.item("Create merge request").click());
+  expect(openUrl).toHaveBeenLastCalledWith(
+    "https://git.emico.io/clients/shop/-/merge_requests/new?merge_request%5Bsource_branch%5D=ASANA-12%2Fwadden",
+  );
+});
+
+it("right-click keeps the web links off until the branch is pushed", async () => {
+  vi.mocked(gitBranchRemote).mockResolvedValue({
+    remote: "origin",
+    url: "git@github.com:acme/app.git",
+    branch: "feature/x",
+    published: false,
+  });
+  const { item } = await openBranchMenu("feature/x");
+  const open = item("Open branch on GitHub");
+  expect(open.disabled).toBe(true);
+  expect(open.textContent).toContain("Not pushed to origin yet");
+  expect(item("Copy branch link").disabled).toBe(true);
+  expect(item("Create pull request").disabled).toBe(true);
+  expect(item("Copy branch name").disabled).toBe(false);
 });
 
 it("uses the interface typeface for branch names and search", async () => {

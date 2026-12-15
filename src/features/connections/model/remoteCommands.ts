@@ -40,6 +40,7 @@ const HOST_COMMANDS = new Set([
   "git_commit_files",
   "git_commit_file_diff",
   "git_branch_compare",
+  "git_branch_remote",
   "git_staged_context",
   "git_range_context",
   "git_branches",
