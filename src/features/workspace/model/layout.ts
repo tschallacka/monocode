@@ -44,6 +44,12 @@ export type CommitTabSource = {
   subject: string;
 };
 
+/** HEAD compared with another branch from their merge-base, PR style. */
+export type BranchDiffTabSource = {
+  /** Branch or `remote/branch`; absent means the default branch. */
+  base?: string;
+};
+
 /** One orchestration worker, opened for inspection beside its lead. */
 export type AgentTabSource = {
   sessionId: string;
@@ -72,6 +78,8 @@ export type FilePaneTab = {
   sessionChanges?: SessionChangesSource;
   /** Historical commit review (unified diff, read-only). */
   commit?: CommitTabSource;
+  /** Read-only review of HEAD against another branch. */
+  branchDiff?: BranchDiffTabSource;
   /** Read-only transcript of an orchestration worker. Live only — not persisted. */
   agent?: AgentTabSource;
   terminal?: boolean;
@@ -196,6 +204,20 @@ export function newCommitTab(
     cwd,
     ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
     commit,
+  };
+}
+
+export function newBranchDiffTab(
+  cwd: string,
+  branchDiff: BranchDiffTabSource,
+  projectCwd?: string,
+): FilePaneTab {
+  return {
+    id: crypto.randomUUID(),
+    path: `branch-diff:${branchDiff.base ?? ""}`,
+    cwd,
+    ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
+    branchDiff: branchDiff.base ? { base: branchDiff.base } : {},
   };
 }
 
@@ -420,6 +442,12 @@ export function isCommitTab(
   return !!file.commit;
 }
 
+export function isBranchDiffTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { branchDiff: BranchDiffTabSource } {
+  return !!file.branchDiff;
+}
+
 export function isTerminalTab(file: FilePaneTab): boolean {
   return !!file.terminal;
 }
@@ -435,6 +463,7 @@ export function isVirtualDocumentTab(file: FilePaneTab): boolean {
     isPlanTab(file) ||
     isReleaseNotesTab(file) ||
     isCommitTab(file) ||
+    isBranchDiffTab(file) ||
     isAgentTab(file)
   );
 }
@@ -517,6 +546,8 @@ export function editorTabKey(file: FilePaneTab): string {
   if (file.plan) return `plan:${file.plan.blockId}`;
   if (file.releaseNotes) return `release-notes:${file.releaseNotes.version}`;
   if (file.commit) return `commit:${file.cwd}:${file.commit.sha}`;
+  // One comparison per checkout; its base can be switched inside the tab.
+  if (file.branchDiff) return `branch-diff:${file.cwd}`;
   if (file.sessionChanges)
     return `session-changes:${file.cwd}:${file.sessionChanges.sessionId}`;
   if (file.changes) return `changes:${file.cwd}`;
@@ -775,6 +806,18 @@ export function openCommitTab(
   pin = false,
 ): WorkspaceTab {
   return openEditorTab(tab, newCommitTab(cwd, commit, projectCwd), { pin });
+}
+
+/** Focus the branch comparison for `cwd`, creating the tab if needed. */
+export function openBranchDiffTab(
+  tab: WorkspaceTab,
+  cwd: string,
+  branchDiff: BranchDiffTabSource,
+  projectCwd?: string,
+): WorkspaceTab {
+  return openEditorTab(tab, newBranchDiffTab(cwd, branchDiff, projectCwd), {
+    pin: true,
+  });
 }
 
 function dropPerFileReviewTabs(

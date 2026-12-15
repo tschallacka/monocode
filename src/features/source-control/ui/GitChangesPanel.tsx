@@ -9,6 +9,7 @@ import {
   FileDiff,
   FolderTree,
   GitBranch,
+  GitCompare,
   GitPullRequest,
   ListBullet,
   Loader,
@@ -116,6 +117,8 @@ type Props = {
   onOpenFile: (path: string, kind: GitFileDiffKind, pin?: boolean) => void;
   onOpenAllChanges: (kind: GitFileDiffKind) => void;
   onOpenCommit: (commit: GitHistoryCommit, pin?: boolean) => void;
+  /** Open HEAD compared with `base`, or with the default branch. */
+  onOpenBranchDiff?: (base?: string) => void;
 };
 
 export function GitChangesPanel({
@@ -130,8 +133,13 @@ export function GitChangesPanel({
   onOpenFile,
   onOpenAllChanges,
   onOpenCommit,
+  onOpenBranchDiff,
 }: Props) {
   const { index, reload } = useDiffIndex(cwd, enabled);
+  const compareLabel =
+    index?.defaultBranch && index.branch !== index.defaultBranch
+      ? `Compare with ${index.defaultBranch}`
+      : "Compare with branch…";
   useEffect(() => {
     if (!enabled) return;
     // Opening Changes signals an upcoming review. Warm its optional surface
@@ -270,6 +278,21 @@ export function GitChangesPanel({
                   )}
                   {busy === "pull" ? "Pulling…" : "Pull"}
                 </button>
+                {onOpenBranchDiff ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title="What this branch changes since it left the other branch, as a pull request shows it"
+                    onClick={() => {
+                      setBranchMenuOpen(false);
+                      onOpenBranchDiff();
+                    }}
+                    className="flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] text-content hover:bg-content/10 disabled:opacity-40"
+                  >
+                    <GitCompare className="size-3.5" strokeWidth={1.75} />
+                    {compareLabel}
+                  </button>
+                ) : null}
               </Popover>
             ) : null}
           </div>

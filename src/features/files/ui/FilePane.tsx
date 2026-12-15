@@ -9,6 +9,7 @@ import { SurfaceTabs } from "../../workspace/ui/SurfaceTabs";
 import {
   isAgentTab,
   isChangesTab,
+  isBranchDiffTab,
   isCommitTab,
   isPlanTab,
   isReleaseNotesTab,
@@ -39,6 +40,10 @@ import { isRemoteProjectPath } from "../../projects/model/recents";
 const CommitDiff = lazySurface(async () => {
   const module = await import("../../source-control/ui/CommitDiff");
   return { default: module.CommitDiff };
+});
+const BranchDiff = lazySurface(async () => {
+  const module = await import("../../source-control/ui/BranchDiff");
+  return { default: module.BranchDiff };
 });
 const FileEditor = lazySurface(async () => {
   const module = await import("./FileEditor");
@@ -158,6 +163,12 @@ function FilePaneComponent({
                   sessionId={file.sessionChanges.sessionId}
                   focusPath={file.path}
                   paths={file.path !== file.cwd ? [file.path] : undefined}
+                />
+              ) : isBranchDiffTab(file) ? (
+                <BranchDiff
+                  cwd={file.cwd}
+                  base={file.branchDiff.base}
+                  visible={active}
                 />
               ) : isCommitTab(file) ? (
                 <CommitDiff

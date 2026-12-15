@@ -15,6 +15,7 @@ import {
 import {
   isAgentTab,
   isChangesTab,
+  isBranchDiffTab,
   isCommitTab,
   isFilesystemTab,
   isPlanTab,
@@ -151,6 +152,19 @@ export function surfaceTabPresentation(
       label: name,
       iconName: "AGENT",
       tooltip: `${name} — orchestration agent`,
+    };
+  }
+
+  if (isBranchDiffTab(file)) {
+    const base = file.branchDiff.base;
+    const name = base ? `Compare with ${base}` : "Branch Changes";
+    return {
+      name,
+      label: name,
+      iconName: "CHANGES",
+      tooltip: base
+        ? `Changes on this branch since it left ${base}`
+        : "Changes on this branch since it left the default branch",
     };
   }
 

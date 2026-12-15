@@ -258,6 +258,7 @@ import {
   nextTerminalTitle,
   openChangesTab,
   openCommitTab,
+  openBranchDiffTab,
   newAgentTab,
   openEditorTab,
   openSessionChangesTab,
@@ -4769,6 +4770,25 @@ function Workspace({
                 gitCwdRef.current,
                 undefined,
                 kind,
+                sidebarCwdRef.current,
+              )
+            : tab,
+        ),
+      );
+      setComposerFocused(false);
+    },
+    [activeTabId],
+  );
+
+  const onOpenBranchDiff = useCallback(
+    (base?: string) => {
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === activeTabId
+            ? openBranchDiffTab(
+                tab,
+                gitCwdRef.current,
+                base ? { base } : {},
                 sidebarCwdRef.current,
               )
             : tab,
@@ -14725,6 +14745,7 @@ function Workspace({
       onOpenDiff={onOpenWorkingTreeDiff}
       onOpenAllChanges={onOpenAllChanges}
       onOpenCommit={onOpenCommit}
+      onOpenBranchDiff={onOpenBranchDiff}
       selectedDiffPath={
         activeTab ? selectedChangePath(activeTab, gitCwd) : undefined
       }

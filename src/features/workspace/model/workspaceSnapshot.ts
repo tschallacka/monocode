@@ -8,6 +8,7 @@ import {
   isTerminalTab,
   leafIds,
   newTab,
+  type BranchDiffTabSource,
   type CommitTabSource,
   type EditorPane,
   type FilePaneTab,
@@ -564,12 +565,28 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   const releaseNotes = sanitizeReleaseNotes(value.releaseNotes);
   const hasCommit = "commit" in value;
   const commit = sanitizeCommit(value.commit);
+  const hasBranchDiff = "branchDiff" in value;
+  const branchDiff = sanitizeBranchDiff(value.branchDiff);
   const hasSessionChanges = "sessionChanges" in value;
   const sessionChanges = sanitizeSessionChanges(value.sessionChanges);
   const hasRemoteFile = "remoteFile" in value;
   const remoteFile = sanitizeRemoteFile(value.remoteFile);
   if (hasReleaseNotes && !releaseNotes) return null;
   if (hasCommit && !commit) return null;
+  if (hasBranchDiff && !branchDiff) return null;
+  // A branch comparison is its own document, never combined with another kind.
+  if (
+    branchDiff &&
+    (value.plan != null ||
+      releaseNotes != null ||
+      commit != null ||
+      sessionChanges != null ||
+      remoteFile != null ||
+      value.review === true ||
+      value.changes === true ||
+      value.terminal === true)
+  )
+    return null;
   if (hasSessionChanges && !sessionChanges) return null;
   if (hasRemoteFile && !remoteFile) return null;
   const remoteOwner =
@@ -627,6 +644,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     ...(plan ? { plan } : {}),
     ...(releaseNotes ? { releaseNotes } : {}),
     ...(commit ? { commit } : {}),
+    ...(branchDiff ? { branchDiff } : {}),
     ...(sessionChanges ? { sessionChanges, review: true } : {}),
     ...(value.review === true ? { review: true } : {}),
     ...(value.changes === true ? { changes: true, review: true } : {}),
@@ -665,6 +683,15 @@ function sanitizeSessionChanges(
   return typeof sessionId === "string" && sessionId.trim()
     ? { sessionId: sessionId.trim() }
     : undefined;
+}
+
+function sanitizeBranchDiff(raw: unknown): BranchDiffTabSource | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const base = (raw as Record<string, unknown>).base;
+  if (base == null) return {};
+  if (typeof base !== "string" || !base.trim() || base.startsWith("-"))
+    return undefined;
+  return { base: base.trim() };
 }
 
 function sanitizeCommit(raw: unknown): CommitTabSource | undefined {

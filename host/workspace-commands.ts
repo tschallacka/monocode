@@ -71,6 +71,7 @@ export const WORKSPACE_COMMANDS = [
   "git_history",
   "git_commit_files",
   "git_commit_file_diff",
+  "git_branch_compare",
   "git_staged_context",
   "git_range_context",
   "git_branches",
@@ -187,9 +188,11 @@ export class WorkspaceCommands {
       case "git_history":
         return this.gitHistory(input.cwd, input.limit);
       case "git_commit_files":
-        return this.gitCommitFiles(input.cwd, input.sha);
+        return this.gitCommitFiles(input.cwd, input.sha, input.base);
       case "git_commit_file_diff":
-        return this.gitCommitFileDiff(input.cwd, input.sha, input.relative);
+        return this.gitCommitFileDiff(input.cwd, input.sha, input.relative, input.base);
+      case "git_branch_compare":
+        return this.gitBranchCompare(input.cwd, input.base);
       case "git_staged_context":
         return this.gitStagedContext(input.cwd, input.paths);
       case "git_range_context":
@@ -662,11 +665,13 @@ export class WorkspaceCommands {
     return { head: headSha, commits };
   }
 
-  private async gitCommitFiles(cwd: unknown, shaInput: unknown) {
+  private async gitCommitFiles(cwd: unknown, shaInput: unknown, baseInput?: unknown) {
     const sha = await this.gitCommitSha(cwd, shaInput);
+    // One commit against its first parent, or two commits against each other.
+    const range = baseInput == null ? ["--root", sha] : [await this.gitCommitSha(cwd, baseInput), sha];
     const [names, stats] = await Promise.all([
-      this.gitCommand(cwd, ["diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-status", "-r", sha]),
-      this.gitCommand(cwd, ["diff-tree", "--root", "--no-commit-id", "--no-renames", "--numstat", "-r", sha]),
+      this.gitCommand(cwd, ["diff-tree", "--no-commit-id", "--no-renames", "--name-status", "-r", ...range]),
+      this.gitCommand(cwd, ["diff-tree", "--no-commit-id", "--no-renames", "--numstat", "-r", ...range]),
     ]);
     const counts = new Map(stats.split("\n").filter(Boolean).map((line) => {
       const [added, removed, path] = line.split("\t");
@@ -681,11 +686,13 @@ export class WorkspaceCommands {
     });
   }
 
-  private async gitCommitFileDiff(cwd: unknown, shaInput: unknown, input: unknown) {
+  private async gitCommitFileDiff(cwd: unknown, shaInput: unknown, input: unknown, baseInput?: unknown) {
     const sha = await this.gitCommitSha(cwd, shaInput);
     const root = await this.gitRoot(cwd);
     const path = relative(root, workspacePath(root, input)).replace(/\\/g, "/");
-    const parent = await this.gitCommand(root, ["rev-parse", "--verify", `${sha}^`]).catch(() => "");
+    const parent = baseInput != null
+      ? await this.gitCommitSha(cwd, baseInput)
+      : await this.gitCommand(root, ["rev-parse", "--verify", `${sha}^`]).catch(() => "");
     const [original, current] = await Promise.all([
       parent ? this.gitBlob(root, `${parent.trim()}:${path}`) : Promise.resolve({ bytes: Buffer.alloc(0), tooLarge: false }),
       this.gitBlob(root, `${sha}:${path}`),
@@ -699,6 +706,34 @@ export class WorkspaceCommands {
       original: binary || tooLarge ? "" : original.bytes.toString("utf8"),
       current: binary || tooLarge ? "" : current.bytes.toString("utf8"),
       binary, tooLarge };
+  }
+
+  /** HEAD and its merge-base with `base`, or with the default branch (remote copy first). */
+  private async gitBranchCompare(cwd: unknown, baseInput: unknown) {
+    let base: string;
+    let baseRef: string;
+    if (typeof baseInput === "string" && baseInput.trim()) {
+      base = baseInput.trim();
+      const valid = !base.startsWith("-") && await this.gitCommand(cwd, ["check-ref-format", "--allow-onelevel", base])
+        .then(() => true, () => false);
+      if (!valid) throw new Error("Invalid branch name");
+      baseRef = base;
+    } else {
+      const index = await this.gitIndex(cwd);
+      if (!index.defaultBranch) throw new Error("Could not resolve the default branch");
+      base = index.defaultBranch;
+      const remote = await this.gitCommand(cwd, ["rev-parse", "--verify", `origin/${base}^{commit}`])
+        .then(() => true, () => false);
+      baseRef = remote ? `origin/${base}` : base;
+    }
+    const head = (await this.gitCommand(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])
+      .catch(() => { throw new Error("No commits yet"); })).trim();
+    const baseSha = (await this.gitCommand(cwd, ["rev-parse", "--verify", `${baseRef}^{commit}`])
+      .catch(() => { throw new Error(`Unknown branch ${baseRef}`); })).trim();
+    const mergeBase = (await this.gitCommand(cwd, ["merge-base", baseSha, head])
+      .catch(() => { throw new Error(`${baseRef} shares no history with HEAD`); })).trim();
+    const branch = (await this.gitCommand(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => "")).trim();
+    return { base, baseRef, branch: branch || null, head, mergeBase };
   }
 
   private async gitBlob(root: string, spec: string) {

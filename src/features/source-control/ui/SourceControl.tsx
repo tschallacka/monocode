@@ -14,6 +14,7 @@ type Props = {
   onOpenFile: (path: string, kind: GitFileDiffKind) => void;
   onOpenAllChanges: (kind: GitFileDiffKind) => void;
   onOpenCommit: (commit: GitHistoryCommit) => void;
+  onOpenBranchDiff?: (base?: string) => void;
 };
 
 export function SourceControl({
@@ -28,6 +29,7 @@ export function SourceControl({
   onOpenFile,
   onOpenAllChanges,
   onOpenCommit,
+  onOpenBranchDiff,
 }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -44,6 +46,7 @@ export function SourceControl({
         onOpenFile={onOpenFile}
         onOpenAllChanges={onOpenAllChanges}
         onOpenCommit={onOpenCommit}
+        onOpenBranchDiff={onOpenBranchDiff}
       />
     </div>
   );

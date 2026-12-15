@@ -954,23 +954,56 @@ pub async fn git_history(cwd: String, limit: Option<u32>) -> Result<GitHistory, 
         .map_err(|e| e.to_string())?
 }
 
-/// Files changed in one commit (first parent / root).
+/// Files changed in one commit (first parent / root), or between `base` and
+/// the commit when a base commit is given.
 #[tauri::command]
-pub async fn git_commit_files(cwd: String, sha: String) -> Result<Vec<GitChangedFile>, String> {
-    crate::background_work::read(move || git_commit_files_for(&expand_home(&cwd), &sha))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn git_commit_files(
+    cwd: String,
+    sha: String,
+    base: Option<String>,
+) -> Result<Vec<GitChangedFile>, String> {
+    crate::background_work::read(move || {
+        git_commit_files_for(&expand_home(&cwd), &sha, base.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Parent vs commit contents for one path in a historical commit.
+/// Parent (or `base`) vs commit contents for one path.
 #[tauri::command]
 pub async fn git_commit_file_diff(
     cwd: String,
     sha: String,
     relative: String,
+    base: Option<String>,
 ) -> Result<GitFileDiff, String> {
     crate::background_work::read(move || {
-        git_commit_file_diff_for(&expand_home(&cwd), &sha, &relative)
+        git_commit_file_diff_for(&expand_home(&cwd), &sha, &relative, base.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchCompare {
+    /// Branch name the comparison is against, as the user knows it.
+    pub base: String,
+    /// Ref that was resolved for it, e.g. `origin/main`.
+    pub base_ref: String,
+    pub branch: Option<String>,
+    pub head: String,
+    pub merge_base: String,
+}
+
+/// HEAD and its merge-base with `base` (default: the default branch).
+#[tauri::command]
+pub async fn git_branch_compare(
+    cwd: String,
+    base: Option<String>,
+) -> Result<GitBranchCompare, String> {
+    crate::background_work::read(move || {
+        git_branch_compare_for(&expand_home(&cwd), base.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2405,41 +2438,39 @@ fn git_peel_commit(root: &Path, spec: &str) -> Result<String, String> {
     git_stdout(root, &["rev-parse", "--verify", &peeled]).ok_or_else(|| "Unknown commit".into())
 }
 
-fn git_commit_files_for(root: &Path, sha: &str) -> Result<Vec<GitChangedFile>, String> {
+fn git_commit_files_for(
+    root: &Path,
+    sha: &str,
+    base: Option<&str>,
+) -> Result<Vec<GitChangedFile>, String> {
     if !git_is_work_tree(root) {
         return Err("Not a git repository".into());
     }
     let sha = git_peel_commit(root, sha)?;
+    let base = base.map(|base| git_peel_commit(root, base)).transpose()?;
+    // One commit against its first parent, or two commits against each other.
+    let range: Vec<&str> = match &base {
+        Some(base) => vec![base, &sha],
+        None => vec!["--root", &sha],
+    };
+    let args = |format: &'static str| {
+        let mut args = vec![
+            "diff-tree",
+            "-z",
+            "--no-commit-id",
+            "-r",
+            "--no-renames",
+            format,
+        ];
+        args.extend(range.iter().copied());
+        args
+    };
     let mut files: HashMap<String, FileAcc> = HashMap::new();
     let mut statuses: HashMap<String, &'static str> = HashMap::new();
-    if let Some(text) = git_run(
-        root,
-        &[
-            "diff-tree",
-            "-z",
-            "--no-commit-id",
-            "-r",
-            "--root",
-            "--no-renames",
-            "--numstat",
-            &sha,
-        ],
-    ) {
+    if let Some(text) = git_run(root, &args("--numstat")) {
         add_numstat_map(&text, &mut files);
     }
-    if let Some(names) = git_run(
-        root,
-        &[
-            "diff-tree",
-            "-z",
-            "--no-commit-id",
-            "-r",
-            "--root",
-            "--no-renames",
-            "--name-status",
-            &sha,
-        ],
-    ) {
+    if let Some(names) = git_run(root, &args("--name-status")) {
         add_name_status(&names, &mut statuses);
     }
     let mut out = Vec::with_capacity(files.len().max(statuses.len()));
@@ -2475,13 +2506,21 @@ fn git_commit_files_for(root: &Path, sha: &str) -> Result<Vec<GitChangedFile>, S
     Ok(out)
 }
 
-fn git_commit_file_diff_for(root: &Path, sha: &str, relative: &str) -> Result<GitFileDiff, String> {
+fn git_commit_file_diff_for(
+    root: &Path,
+    sha: &str,
+    relative: &str,
+    base: Option<&str>,
+) -> Result<GitFileDiff, String> {
     let relative = resolve_repo_path(root, relative)?;
     if !git_is_work_tree(root) {
         return Err("Not a git repository".into());
     }
     let sha = git_peel_commit(root, sha)?;
-    let parent = git_stdout(root, &["rev-parse", "--verify", &format!("{sha}^")]);
+    let parent = match base {
+        Some(base) => Some(git_peel_commit(root, base)?),
+        None => git_stdout(root, &["rev-parse", "--verify", &format!("{sha}^")]),
+    };
     let original_bytes = match &parent {
         Some(parent) => git_blob(root, &format!("{parent}:{relative}")).unwrap_or_default(),
         None => Vec::new(),
@@ -2513,6 +2552,52 @@ fn git_commit_file_diff_for(root: &Path, sha: &str, relative: &str) -> Result<Gi
         current,
         binary,
         too_large,
+    })
+}
+
+/// Resolves a branch comparison: `base` as given (a branch or `remote/branch`),
+/// or the default branch, preferring the remote's copy as a pull request would.
+fn git_branch_compare_for(root: &Path, base: Option<&str>) -> Result<GitBranchCompare, String> {
+    if !git_is_work_tree(root) {
+        return Err("Not a git repository".into());
+    }
+    let (base, base_ref) = match base.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => {
+            if name.starts_with('-')
+                || git_output(root, &["check-ref-format", "--allow-onelevel", name]).is_none()
+            {
+                return Err("Invalid branch name".into());
+            }
+            (name.to_string(), name.to_string())
+        }
+        None => {
+            let remote = git_remote_name(root);
+            let name = git_default_branch(root, remote.as_deref())
+                .ok_or_else(|| "Could not resolve the default branch".to_string())?;
+            let base_ref = match &remote {
+                Some(remote) if git_ref_exists(root, &format!("refs/remotes/{remote}/{name}")) => {
+                    format!("{remote}/{name}")
+                }
+                _ => name.clone(),
+            };
+            (name, base_ref)
+        }
+    };
+    let head = git_stdout(root, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .ok_or_else(|| "No commits yet".to_string())?;
+    let base_sha = git_stdout(
+        root,
+        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+    )
+    .ok_or_else(|| format!("Unknown branch {base_ref}"))?;
+    let merge_base = git_stdout(root, &["merge-base", &base_sha, &head])
+        .ok_or_else(|| format!("{base_ref} shares no history with HEAD"))?;
+    Ok(GitBranchCompare {
+        base,
+        base_ref,
+        branch: git_branch(root),
+        head,
+        merge_base,
     })
 }
 
@@ -7897,13 +7982,13 @@ mod tests {
         let history = git_history_for(&dir.0, Some(1)).unwrap();
         let sha = &history.commits[0].sha;
 
-        let files = git_commit_files_for(&dir.0, sha).unwrap();
+        let files = git_commit_files_for(&dir.0, sha, None).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].relative, "a.txt");
         assert_eq!(files[0].status, "modified");
         assert_eq!(files[0].path, path_to_js(&dir.0.join("a.txt")));
 
-        let diff = git_commit_file_diff_for(&dir.0, sha, "a.txt").unwrap();
+        let diff = git_commit_file_diff_for(&dir.0, sha, "a.txt", None).unwrap();
         assert_eq!(diff.original, "alpha\n");
         assert_eq!(diff.current, "beta\n");
         assert_eq!(diff.status, "modified");
@@ -7918,9 +8003,9 @@ mod tests {
         }
         let history = git_history_for(&dir.0, Some(1)).unwrap();
         let sha = &history.commits[0].sha;
-        let files = git_commit_files_for(&dir.0, sha).unwrap();
+        let files = git_commit_files_for(&dir.0, sha, None).unwrap();
         assert_eq!(files[0].status, "added");
-        let diff = git_commit_file_diff_for(&dir.0, sha, "a.txt").unwrap();
+        let diff = git_commit_file_diff_for(&dir.0, sha, "a.txt", None).unwrap();
         assert_eq!(diff.original, "");
         assert_eq!(diff.current, "alpha\n");
         assert_eq!(diff.status, "added");
@@ -7932,11 +8017,56 @@ mod tests {
         if !init_git_commit(&dir.0, &[("a.txt", "alpha\n")]) {
             return;
         }
-        assert!(git_commit_files_for(&dir.0, "../oops").is_err());
-        assert!(git_commit_files_for(&dir.0, "not-hex!").is_err());
+        assert!(git_commit_files_for(&dir.0, "../oops", None).is_err());
+        assert!(git_commit_files_for(&dir.0, "not-hex!", None).is_err());
         let history = git_history_for(&dir.0, Some(1)).unwrap();
         let sha = &history.commits[0].sha;
-        assert!(git_commit_file_diff_for(&dir.0, sha, "../secret.txt").is_err());
+        assert!(git_commit_file_diff_for(&dir.0, sha, "../secret.txt", None).is_err());
+        assert!(git_commit_files_for(&dir.0, sha, Some("main")).is_err());
+        assert!(git_branch_compare_for(&dir.0, Some("--output=x")).is_err());
+        assert!(git_branch_compare_for(&dir.0, Some("no..such")).is_err());
+    }
+
+    #[test]
+    fn git_branch_compare_diffs_from_the_merge_base() {
+        let dir = tmp("git-branch-compare");
+        if !init_git_commit(&dir.0, &[("a.txt", "alpha\n"), ("b.txt", "bravo\n")]) {
+            return;
+        }
+        assert!(git(&dir.0, &["branch", "-M", "main"]));
+        assert!(git(&dir.0, &["checkout", "-q", "-b", "feature"]));
+        std::fs::write(dir.0.join("a.txt"), "beta\n").unwrap();
+        std::fs::write(dir.0.join("c.txt"), "charlie\n").unwrap();
+        assert!(git(&dir.0, &["add", "."]));
+        assert!(git(&dir.0, &["commit", "-q", "-m", "feature work"]));
+        // A later commit on main must not show up: the diff starts at the fork point.
+        assert!(git(&dir.0, &["checkout", "-q", "main"]));
+        std::fs::write(dir.0.join("b.txt"), "changed on main\n").unwrap();
+        assert!(git(&dir.0, &["commit", "-q", "-am", "main work"]));
+        assert!(git(&dir.0, &["checkout", "-q", "feature"]));
+
+        let compare = git_branch_compare_for(&dir.0, None).unwrap();
+        assert_eq!(compare.base, "main");
+        assert_eq!(compare.base_ref, "main");
+        assert_eq!(compare.branch.as_deref(), Some("feature"));
+        assert_ne!(compare.merge_base, compare.head);
+        assert_eq!(
+            git_branch_compare_for(&dir.0, Some("main")).unwrap(),
+            compare
+        );
+
+        let files = git_commit_files_for(&dir.0, &compare.head, Some(&compare.merge_base)).unwrap();
+        let names: Vec<_> = files
+            .iter()
+            .map(|file| (file.relative.as_str(), file.status.as_str()))
+            .collect();
+        assert_eq!(names, vec![("a.txt", "modified"), ("c.txt", "added")]);
+
+        let diff =
+            git_commit_file_diff_for(&dir.0, &compare.head, "a.txt", Some(&compare.merge_base))
+                .unwrap();
+        assert_eq!(diff.original, "alpha\n");
+        assert_eq!(diff.current, "beta\n");
     }
 
     #[test]

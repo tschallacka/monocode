@@ -304,19 +304,52 @@ export function gitHistory(cwd: string, limit = 200): Promise<GitHistory> {
   return invoke<GitHistory>("git_history", { cwd, limit });
 }
 
+/** Files changed in one commit, or between `base` and `sha` when given. */
 export function gitCommitFiles(
   cwd: string,
   sha: string,
+  base?: string,
 ): Promise<GitChangedFile[]> {
-  return invoke<GitChangedFile[]>("git_commit_files", { cwd, sha });
+  return invoke<GitChangedFile[]>("git_commit_files", {
+    cwd,
+    sha,
+    ...(base ? { base } : {}),
+  });
 }
 
 export function gitCommitFileDiff(
   cwd: string,
   sha: string,
   relative: string,
+  base?: string,
 ): Promise<GitFileDiff> {
-  return invoke<GitFileDiff>("git_commit_file_diff", { cwd, sha, relative });
+  return invoke<GitFileDiff>("git_commit_file_diff", {
+    cwd,
+    sha,
+    relative,
+    ...(base ? { base } : {}),
+  });
+}
+
+export type GitBranchCompare = {
+  /** Branch the comparison is against, e.g. `main`. */
+  base: string;
+  /** Ref resolved for it, e.g. `origin/main`. */
+  baseRef: string;
+  branch: string | null;
+  head: string;
+  mergeBase: string;
+};
+
+/** HEAD and its merge-base with `base`, or with the default branch. */
+export function gitBranchCompare(
+  cwd: string,
+  base?: string,
+): Promise<GitBranchCompare> {
+  return invoke<GitBranchCompare>("git_branch_compare", {
+    cwd,
+    ...(base ? { base } : {}),
+  });
 }
 
 export function gitStageContents(

@@ -543,6 +543,62 @@ describe("parseWorkspaceSnapshot", () => {
       workspace?.sessions.some((session) => session.id === invalidPaneId),
     ).toBe(false);
   });
+
+  function branchDiffSnapshot(descriptor: Record<string, unknown>) {
+    const paneId = "compare-pane";
+    return parseWorkspaceSnapshot({
+      tabs: [
+        {
+          kind: "session",
+          id: "compare-tab",
+          layout: leaf(paneId),
+          focusedId: paneId,
+          editorPanes: [
+            {
+              id: paneId,
+              activeFileId: "compare-file",
+              files: [
+                {
+                  id: "compare-file",
+                  path: "branch-diff:",
+                  cwd: "/repo",
+                  ...descriptor,
+                },
+              ],
+            },
+          ],
+          terminalPanes: [],
+        },
+      ],
+      sessions: [],
+      activeTabId: "compare-tab",
+      projectCwd: "/repo",
+    });
+  }
+
+  it.each([
+    [{ branchDiff: {} }, {}],
+    [{ branchDiff: { base: " origin/main " } }, { base: "origin/main" }],
+  ])("keeps a branch comparison tab: %j", (descriptor, expected) => {
+    const file = branchDiffSnapshot(descriptor)?.tabs[0]?.editorPanes[0]
+      ?.files[0];
+    expect(file?.branchDiff).toEqual(expected);
+    expect(file?.review).toBeUndefined();
+  });
+
+  it.each([
+    { branchDiff: { base: "--output=x" } },
+    { branchDiff: { base: 7 } },
+    { branchDiff: [] },
+    { branchDiff: {}, review: true },
+    { branchDiff: {}, commit: { sha: "abc", shortSha: "abc", subject: "x" } },
+  ])("drops an invalid branch comparison tab: %j", (descriptor) => {
+    const files =
+      branchDiffSnapshot(descriptor)?.tabs.flatMap((tab) =>
+        tab.editorPanes.flatMap((pane) => pane.files),
+      ) ?? [];
+    expect(files).toEqual([]);
+  });
 });
 
 describe("hydrateWorkspaceSnapshot", () => {

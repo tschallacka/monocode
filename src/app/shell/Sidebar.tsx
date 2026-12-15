@@ -363,6 +363,7 @@ type Props = {
   onOpenDiff?: (path: string, kind?: GitFileDiffKind, pin?: boolean) => void;
   onOpenAllChanges?: (kind: GitFileDiffKind) => void;
   onOpenCommit?: (commit: GitHistoryCommit, pin?: boolean) => void;
+  onOpenBranchDiff?: (base?: string) => void;
   selectedDiffPath?: string;
   selectedDiffKind?: GitFileDiffKind;
   selectedCommitSha?: string;
@@ -478,6 +479,7 @@ function SidebarComponent({
   onOpenDiff,
   onOpenAllChanges,
   onOpenCommit,
+  onOpenBranchDiff,
   selectedDiffPath,
   selectedDiffKind,
   selectedCommitSha,
@@ -2554,6 +2556,7 @@ function SidebarComponent({
             }
             onOpenAllChanges={onOpenAllChanges ?? (() => {})}
             onOpenCommit={onOpenCommit ?? (() => {})}
+            onOpenBranchDiff={onOpenBranchDiff}
           />
         </div>
       ) : null}
