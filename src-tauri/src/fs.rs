@@ -976,6 +976,30 @@ pub async fn git_commit_file_diff(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchRemote {
+    pub remote: String,
+    pub url: String,
+    /// The branch's name on the remote, which tracking can make differ.
+    pub branch: String,
+    /// Whether a remote-tracking ref for it exists, i.e. it was pushed.
+    pub published: bool,
+}
+
+/// The remote `branch` (default: the current one) lives on, for web links.
+#[tauri::command]
+pub async fn git_branch_remote(
+    cwd: String,
+    branch: Option<String>,
+) -> Result<Option<GitBranchRemote>, String> {
+    crate::background_work::read(move || {
+        git_branch_remote_for(&expand_home(&cwd), branch.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Stage a changed file (`git add`).
 #[tauri::command]
 pub async fn git_stage_file(cwd: String, relative: String) -> Result<(), String> {
@@ -4960,6 +4984,56 @@ fn git_branch_name(root: &Path, name: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+/// The remote a branch lives on: its tracked remote and name when it has
+/// one, else the default remote under the same name.
+fn git_branch_remote_for(
+    root: &Path,
+    branch: Option<&str>,
+) -> Result<Option<GitBranchRemote>, String> {
+    if !git_is_work_tree(root) {
+        return Ok(None);
+    }
+    let local = match branch.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => {
+            if name.starts_with('-')
+                || git_output(root, &["check-ref-format", "--branch", name]).is_none()
+            {
+                return Err("Invalid branch name".into());
+            }
+            name.to_string()
+        }
+        None => match git_branch(root) {
+            Some(name) => name,
+            None => return Ok(None),
+        },
+    };
+    // `.` as the remote means the branch tracks another local branch.
+    let tracked = git_stdout(
+        root,
+        &["config", "--get", &format!("branch.{local}.remote")],
+    )
+    .filter(|remote| remote != ".");
+    let merge = git_stdout(root, &["config", "--get", &format!("branch.{local}.merge")])
+        .and_then(|merge| merge.strip_prefix("refs/heads/").map(str::to_string));
+    let Some(remote) = tracked.clone().or_else(|| git_remote_name(root)) else {
+        return Ok(None);
+    };
+    let Some(url) = git_stdout(root, &["remote", "get-url", &remote]) else {
+        return Ok(None);
+    };
+    let branch = match (tracked, merge) {
+        (Some(_), Some(merge)) => merge,
+        _ => local,
+    };
+    let published = git_ref_exists(root, &format!("refs/remotes/{remote}/{branch}"));
+    Ok(Some(GitBranchRemote {
+        remote,
+        url,
+        branch,
+        published,
+    }))
+}
+
 fn git_origin_repo(root: &Path) -> Option<String> {
     git_url_repo_name(&git_stdout(root, &["remote", "get-url", "origin"])?)
 }
@@ -7924,6 +7998,56 @@ mod tests {
         assert_eq!(diff.original, "");
         assert_eq!(diff.current, "alpha\n");
         assert_eq!(diff.status, "added");
+    }
+
+    #[test]
+    fn git_branch_remote_follows_tracking_config() {
+        let dir = tmp("git-branch-remote");
+        if !init_git_commit(&dir.0, &[("a.txt", "alpha\n")]) {
+            return;
+        }
+        // No remote at all: nothing to link to.
+        assert_eq!(git_branch_remote_for(&dir.0, None).unwrap(), None);
+
+        let url = "git@git.example.com:group/repo.git";
+        assert!(git(&dir.0, &["remote", "add", "origin", url]));
+        assert!(git(&dir.0, &["checkout", "-q", "-b", "feature/x"]));
+        assert_eq!(
+            git_branch_remote_for(&dir.0, None).unwrap(),
+            Some(GitBranchRemote {
+                remote: "origin".into(),
+                url: url.into(),
+                branch: "feature/x".into(),
+                published: false,
+            })
+        );
+
+        // A tracked branch under another name on another remote wins.
+        let fork = "https://github.com/me/repo.git";
+        assert!(git(&dir.0, &["remote", "add", "fork", fork]));
+        assert!(git(&dir.0, &["config", "branch.feature/x.remote", "fork"]));
+        assert!(git(
+            &dir.0,
+            &[
+                "config",
+                "branch.feature/x.merge",
+                "refs/heads/upstream-name"
+            ]
+        ));
+        assert!(git(
+            &dir.0,
+            &["update-ref", "refs/remotes/fork/upstream-name", "HEAD"]
+        ));
+        assert_eq!(
+            git_branch_remote_for(&dir.0, Some("feature/x")).unwrap(),
+            Some(GitBranchRemote {
+                remote: "fork".into(),
+                url: fork.into(),
+                branch: "upstream-name".into(),
+                published: true,
+            })
+        );
+        assert!(git_branch_remote_for(&dir.0, Some("--upload-pack=x")).is_err());
     }
 
     #[test]

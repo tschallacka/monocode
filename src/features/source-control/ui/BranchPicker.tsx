@@ -5,8 +5,12 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { copyText } from "../../../platform/tauri/clipboard";
 import {
+  gitBranchRemote,
   gitCheckout,
   gitCommit,
   gitCreateBranch,
@@ -15,7 +19,18 @@ import {
   isCheckoutBlockedByChanges,
   notifyGitChanged,
   type GitBranchInfo,
+  type GitBranchRemote,
 } from "../../../platform/tauri/fs";
+import {
+  ExplorerMenu,
+  type ExplorerMenuItem,
+} from "../../files/ui/ExplorerMenu";
+import {
+  branchWebUrl,
+  mergeRequestNoun,
+  newMergeRequestUrl,
+  remoteWeb,
+} from "../model/remoteWeb";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useProjectBranchesState } from "../hooks/useProjectBranches";
 import { CreateBranchDialog } from "./CreateBranchDialog";
@@ -67,6 +82,12 @@ export function BranchPicker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** Right-click menu; `remote` is undefined while it is being looked up. */
+  const [branchMenu, setBranchMenu] = useState<{
+    x: number;
+    y: number;
+    remote?: GitBranchRemote | null;
+  } | null>(null);
   const [blocked, setBlocked] = useState<PendingSwitch | null>(null);
   const [blockedError, setBlockedError] = useState<string | null>(null);
   const [blockedBusy, setBlockedBusy] = useState<"stash" | "commit" | null>(
@@ -291,6 +312,76 @@ export function BranchPicker({
       : label;
   const interactive = enabled && !awaitingBranch && !missingGit;
 
+  const openBranchMenu = (event: ReactMouseEvent) => {
+    if (!current || awaitingBranch || missingGit) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (open) dismiss(false);
+    const at = { x: event.clientX, y: event.clientY };
+    setBranchMenu(at);
+    if (detached) return;
+    const settle = (remote: GitBranchRemote | null) =>
+      setBranchMenu((shown) =>
+        shown && shown.x === at.x && shown.y === at.y
+          ? { ...shown, remote }
+          : shown,
+      );
+    void gitBranchRemote(cwd, current).then(settle, () => settle(null));
+  };
+
+  const pickBranchMenu = (id: string) => {
+    const remote = branchMenu?.remote;
+    setBranchMenu(null);
+    const web = remote ? remoteWeb(remote.url) : null;
+    let action: Promise<unknown> | undefined;
+    if (id === "copy-name" && current) action = copyText(current);
+    else if (remote && web && id === "open-branch")
+      action = openUrl(branchWebUrl(web, remote.branch));
+    else if (remote && web && id === "copy-link")
+      action = copyText(branchWebUrl(web, remote.branch));
+    else if (remote && web && id === "open-mr")
+      action = openUrl(newMergeRequestUrl(web, remote.branch));
+    void action?.catch((err: unknown) => {
+      console.error(`Branch action ${id} failed:`, err);
+    });
+  };
+
+  const branchMenuItems = ((): ExplorerMenuItem[] => {
+    if (detached)
+      return [{ kind: "item", id: "copy-name", label: "Copy commit hash" }];
+    const remote = branchMenu?.remote;
+    const web = remote ? remoteWeb(remote.url) : null;
+    const unavailable =
+      remote === undefined
+        ? "Looking up the remote…"
+        : remote === null
+          ? "No remote configured"
+          : !web
+            ? "The remote has no web page"
+            : !remote.published
+              ? `Not pushed to ${remote.remote} yet`
+              : undefined;
+    const disabled = unavailable !== undefined;
+    return [
+      { kind: "item", id: "copy-name", label: "Copy branch name" },
+      { kind: "sep" },
+      {
+        kind: "item",
+        id: "open-branch",
+        label: web ? `Open branch on ${web.name}` : "Open branch on remote",
+        description: unavailable,
+        disabled,
+      },
+      { kind: "item", id: "copy-link", label: "Copy branch link", disabled },
+      {
+        kind: "item",
+        id: "open-mr",
+        label: `Create ${web ? mergeRequestNoun(web) : "merge request"}`,
+        disabled,
+      },
+    ];
+  })();
+
   return (
     <div ref={root} className="relative flex min-w-0 shrink">
       <GitPickerTrigger
@@ -306,6 +397,7 @@ export function BranchPicker({
         aria-haspopup={missingGit ? undefined : "dialog"}
         disabled={!interactive}
         onMouseDown={(e) => e.preventDefault()}
+        onContextMenu={openBranchMenu}
         onClick={() => {
           if (!interactive || blocked) return;
           if (open) {
@@ -318,6 +410,17 @@ export function BranchPicker({
         loading={awaitingBranch}
         worktree={worktree}
       />
+      {branchMenu ? (
+        <ExplorerMenu
+          x={branchMenu.x}
+          y={branchMenu.y}
+          ariaLabel="Branch actions"
+          width={240}
+          items={branchMenuItems}
+          onPick={pickBranchMenu}
+          onClose={() => setBranchMenu(null)}
+        />
+      ) : null}
       {blocked ? (
         <SwitchBranchDialog
           cwd={cwd}

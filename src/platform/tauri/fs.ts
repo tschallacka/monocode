@@ -319,6 +319,27 @@ export function gitCommitFileDiff(
   return invoke<GitFileDiff>("git_commit_file_diff", { cwd, sha, relative });
 }
 
+export type GitBranchRemote = {
+  remote: string;
+  /** The remote's URL as configured: SSH or HTTPS, possibly with credentials. */
+  url: string;
+  /** The branch's name on the remote. */
+  branch: string;
+  /** A remote-tracking ref exists, so the branch was pushed. */
+  published: boolean;
+};
+
+/** The remote `branch` (default: the current one) lives on, if any. */
+export function gitBranchRemote(
+  cwd: string,
+  branch?: string,
+): Promise<GitBranchRemote | null> {
+  return invoke<GitBranchRemote | null>("git_branch_remote", {
+    cwd,
+    ...(branch ? { branch } : {}),
+  });
+}
+
 export function gitStageContents(
   cwd: string,
   relative: string,
