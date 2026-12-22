@@ -252,6 +252,25 @@ describe("CommandStatsMonitor", () => {
     expect(list.mock.calls.length - focused).toBeLessThanOrEqual(3);
   });
 
+  it("samples for an observer without a command, once for everyone", async () => {
+    const seen = vi.fn();
+    const leave = monitor.observe(seen);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(seen).toHaveBeenCalledWith(rows);
+    const stop = monitor.watch("a", target("npm test"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(list).toHaveBeenCalledTimes(seen.mock.calls.length);
+    // The command ending does not end the observer's samples.
+    stop();
+    const before = seen.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(seen.mock.calls.length).toBeGreaterThan(before);
+    leave();
+    const calls = list.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(list).toHaveBeenCalledTimes(calls);
+  });
+
   it("reports a failed sample and recovers from it", async () => {
     list.mockRejectedValueOnce("no ps");
     monitor.watch("a", target("npm test"));
