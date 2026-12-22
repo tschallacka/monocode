@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import type { BashRun } from "../model/session";
+import { CommandStatsButton } from "./CommandStatsButton";
 
 /** A composer `!command` and its output, printed in place like a terminal. */
-export function BashRunRow({ run }: { run: BashRun }) {
+export function BashRunRow({ id, run }: { id: string; run: BashRun }) {
   const stdout = run.stdout.trimEnd();
   const stderr = run.stderr.trimEnd();
   const running = run.status === "running";
@@ -24,8 +25,16 @@ export function BashRunRow({ run }: { run: BashRun }) {
     <div data-bash-run className="px-4 py-1.5 font-mono text-[12.5px] leading-5">
       <div className="flex min-w-0 gap-2">
         <span className="shrink-0 text-pink-600 dark:text-pink-400">!</span>
-        <span className="min-w-0 whitespace-pre-wrap break-words text-content/90">
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-content/90">
           {run.command}
+        </span>
+        <span className="flex h-5 shrink-0 items-center">
+          <CommandStatsButton
+            id={id}
+            command={run.command}
+            running={running}
+            bash
+          />
         </span>
       </div>
       <div className="mt-0.5 flex min-w-0 gap-2 text-content/60">

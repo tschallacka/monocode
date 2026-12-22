@@ -16,7 +16,6 @@ import {
   groupTurns,
   hasRunningSubagent,
   joinedTurnStart,
-  initialThinkingIndex,
   lastActivityIndex,
   liveRunStartIndex,
   monoTurnRuns,
@@ -572,65 +571,33 @@ describe("groupTurnItems", () => {
     ]);
   });
 
-  it("keeps thinking in the stack so a long think is visible", () => {
-    const items = groupTurnItems([
-      { id: "r", role: "reasoning", text: "**Checking the config**" },
-      shell("a"),
-      { id: "done", role: "assistant", text: "Done." },
-    ]);
-    expect(items.map((item) => item.type)).toEqual(["activity", "block"]);
-    if (items[0]?.type !== "activity") return;
-    expect(items[0].blocks.map((block) => block.id)).toEqual(["r", "a"]);
-  });
-
-  it("uses assistant prose as boundaries between reasoning and tool groups", () => {
-    const items = groupTurnItems([
-      note("a1", "I’ll inspect the config first."),
-      thought("r1"),
-      read("t1"),
-      note("a2", "The config is healthy. I’m checking the build next."),
-      thought("r2"),
-      shell("t2"),
-    ]);
-
-    expect(items).toMatchObject([
-      { type: "block", block: { id: "a1" } },
-      { type: "activity", blocks: [{ id: "r1" }, { id: "t1" }] },
-      { type: "block", block: { id: "a2" } },
-      { type: "activity", blocks: [{ id: "r2" }, { id: "t2" }] },
-    ]);
-  });
-
-  it("replaces leading reasoning with the first assistant prose", () => {
+  it("keeps thinking in the conversation, between the work it led to", () => {
     const items = groupTurnItems([
       { id: "u", role: "user", text: "Investigate it" },
       thought("r1", "I should inspect the current changes."),
       thought("r2", "I need a structured checklist."),
-      note("a1", "I’ll investigate the current changes."),
+      note("a1", "I’ll inspect the config first."),
+      thought("r3"),
       read("t1"),
+      shell("t2"),
+      thought("r4"),
+      shell("t3"),
     ]);
 
     expect(items).toMatchObject([
       { type: "block", block: { id: "u" } },
+      { type: "block", block: { id: "r1" } },
+      { type: "block", block: { id: "r2" } },
       { type: "block", block: { id: "a1" } },
-      { type: "activity", blocks: [{ id: "t1" }] },
+      { type: "block", block: { id: "r3" } },
+      { type: "activity", blocks: [{ id: "t1" }, { id: "t2" }] },
+      { type: "block", block: { id: "r4" } },
+      { type: "activity", blocks: [{ id: "t3" }] },
     ]);
   });
 
-  it("identifies leading reasoning while the first prose is pending", () => {
-    const thinking = groupTurnItems([
-      { id: "u", role: "user", text: "Investigate it" },
-      thought("r1"),
-      thought("r2"),
-    ]);
-    expect(initialThinkingIndex(thinking)).toBe(1);
-
-    const toolActivity = groupTurnItems([
-      { id: "u", role: "user", text: "Investigate it" },
-      thought("r1"),
-      read("t1"),
-    ]);
-    expect(initialThinkingIndex(toolActivity)).toBe(-1);
+  it("leaves out thinking that has no text yet", () => {
+    expect(groupTurnItems([thought("r1", "  ")])).toEqual([]);
   });
 });
 
@@ -1540,6 +1507,50 @@ describe("foldableWork", () => {
       "n1",
       "c2",
     ]);
+  });
+
+  it("spans thinking without putting it away", () => {
+    const turn = items([
+      { id: "u", role: "user", text: "go" },
+      thought("r1"),
+      shell("c1"),
+      thought("r2"),
+      shell("c2"),
+      thought("r3"),
+      { id: "done", role: "assistant", text: "All set." },
+    ]);
+    // The turn's line sits above the first thought, folded or not.
+    expect(firstFoldableIndex(turn)).toBe(1);
+    const fold = foldableWork(turn)!;
+    expect(fold).toEqual({ start: 1, end: 4 });
+    expect(foldedBlocks(turn, fold).map((block) => block.id)).toEqual([
+      "c1",
+      "c2",
+    ]);
+  });
+
+  it("does not fold a turn that only thought before it answered", () => {
+    const turn = items([
+      { id: "u", role: "user", text: "go" },
+      thought("r1"),
+      { id: "a", role: "assistant", text: "Here you go." },
+    ]);
+    expect(foldableWork(turn)).toBeUndefined();
+  });
+
+  it("stops at the answer when the agent thought before its background rows", () => {
+    const waiting = shell("bg");
+    waiting.tool = { ...waiting.tool, background: true };
+    const turn = items([
+      { id: "u", role: "user", text: "go" },
+      shell("c1"),
+      note("answer", "It is running in the background."),
+      thought("r1"),
+      waiting,
+      note("after", "It finished."),
+    ]);
+    const fold = foldableWork(turn)!;
+    expect(foldedBlocks(turn, fold).map((block) => block.id)).toEqual(["c1"]);
   });
 
   it("leaves work the agent has not answered for alone", () => {

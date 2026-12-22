@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { OwnedProcess } from "../../../platform/tauri/resources";
 import { useEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -21,16 +22,6 @@ import {
   type ResourceSample,
 } from "../model/resourcePressure";
 
-type OwnedProcess = {
-  pid: number;
-  identity: string;
-  sessionId: string;
-  cwd: string;
-  command: string;
-  cpuPercent: number;
-  memoryBytes: number;
-  agent: boolean;
-};
 type Props = {
   sessions: RefObject<Session[]>;
   onStopAgent: (id: string) => void | Promise<unknown>;
