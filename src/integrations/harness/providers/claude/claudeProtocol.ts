@@ -74,6 +74,7 @@ export type ClaudeCliSettings = {
   ultracode?: boolean;
   disableAllHooks?: boolean;
   env?: Record<string, string>;
+  permissions?: { allow: string[] };
 };
 
 /**
@@ -491,6 +492,37 @@ export function statusTextFromSystem(
   if (notable) return text;
   // Compaction is worth one row even when the CLI sends no prose with it.
   return compact ? "Compacted context" : undefined;
+}
+
+/** `--resume` named a conversation Claude Code does not have (any more). */
+export function resumeTargetMissing(rec: Record<string, unknown>): boolean {
+  if (
+    stringField(rec, "startup_failure_reason") === "resume_target_not_found"
+  ) {
+    return true;
+  }
+  // Versions without the reason only say it in words.
+  return (
+    rec.is_error === true &&
+    Array.isArray(rec.errors) &&
+    rec.errors.some(
+      (error) =>
+        typeof error === "string" &&
+        error.startsWith("No conversation found with session ID"),
+    )
+  );
+}
+
+/**
+ * Allows the read-only tools in one folder. A leading `//` marks an absolute
+ * path in a rule; Windows drives are written `//c/…`.
+ */
+export function claudeReadRule(dir: string): string {
+  const path = dir
+    .replace(/\\/g, "/")
+    .replace(/^([a-z]):/i, (_, drive: string) => `/${drive.toLowerCase()}`)
+    .replace(/\/+$/, "");
+  return `Read(/${path}/**)`;
 }
 
 export function turnStatusFromResult(rec: Record<string, unknown>): {

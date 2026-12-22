@@ -49,6 +49,8 @@ const {
   bindClaudeSession,
   cancelClaudeTurn,
   compactClaudeContext,
+  forgetClaudeSession,
+  openClaudeConversation,
   respondClaudeApproval,
   respondClaudeQuestion,
   restoreClaudeTaskLists,
@@ -58,7 +60,10 @@ const {
   stopClaudeSession,
   __claudeTestReset,
 } = await import("./claude");
-import type { HarnessEvent } from "../../core/types";
+import {
+  ConversationMissingError,
+  type HarnessEvent,
+} from "../../core/types";
 import type { RuntimeMode, TurnIntent } from "../../../../features/sessions/model/session";
 
 function parse() {
@@ -1000,6 +1005,120 @@ describe("claude legacy account resume", () => {
     expect(spawned[0]).toContain("--session-id");
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
     await turn;
+  });
+});
+
+describe("a conversation Claude Code no longer has", () => {
+  const input = (events: HarnessEvent[], extra = {}) => ({
+    sessionId: "s1",
+    cwd: "/repo",
+    model: "claude:claude-sonnet-5",
+    modelSettings: {},
+    runtimeMode: "supervised" as const,
+    onEvent: (event: HarnessEvent) => events.push(event),
+    ...extra,
+  });
+  /** What Claude Code 2.1 prints instead of answering `initialize`. */
+  const missing = {
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    num_turns: 0,
+    session_id: "old-session",
+    errors: ["No conversation found with session ID: old-session"],
+    startup_failure_reason: "resume_target_not_found",
+  };
+  const initialized = () =>
+    waitFor(() => parse().some((m) => m.type === "control_request"), "init");
+
+  it("says so on opening, without an error row or a message sent", async () => {
+    bindClaudeSession("s1", "old-session", "/repo");
+    const events: HarnessEvent[] = [];
+    const opened = openClaudeConversation(input(events));
+    const refused = expect(opened).rejects.toBeInstanceOf(
+      ConversationMissingError,
+    );
+    await initialized();
+    emit(missing);
+    onExit!(1);
+    await refused;
+    expect(spawned[0]).toEqual(
+      expect.arrayContaining(["--resume", "old-session"]),
+    );
+    expect(events).toEqual([]);
+    expect(parse().some((m) => m.type === "user")).toBe(false);
+  });
+
+  it("keeps the binding, so only forgetting it starts a new conversation", async () => {
+    bindClaudeSession("s1", "old-session", "/repo");
+    const opened = openClaudeConversation(input([]));
+    const refused = expect(opened).rejects.toBeInstanceOf(
+      ConversationMissingError,
+    );
+    await initialized();
+    emit(missing);
+    await refused;
+
+    sent.length = 0;
+    const again = openClaudeConversation(input([]));
+    const refusedAgain = expect(again).rejects.toBeInstanceOf(
+      ConversationMissingError,
+    );
+    await initialized();
+    emit(missing);
+    await refusedAgain;
+    expect(spawned[1]).toContain("--resume");
+
+    await forgetClaudeSession("s1");
+    sent.length = 0;
+    const { turn } = await startTurn("s1");
+    expect(spawned[2]).not.toContain("--resume");
+    expect(spawned[2]).toContain("--session-id");
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
+  });
+
+  it("hands an opened conversation to the turn on the same process", async () => {
+    bindClaudeSession("s1", "sess_1", "/repo");
+    const events: HarnessEvent[] = [];
+    const opened = openClaudeConversation(input(events));
+    await initialized();
+    emit({ type: "system", subtype: "init", session_id: "sess_1" });
+    await opened;
+    const turn = sendClaudeTurn({ ...input(events), text: "go on" });
+    await waitFor(() => parse().some((m) => m.type === "user"), "prompt");
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
+    expect(spawned).toHaveLength(1);
+  });
+
+  it("does not let a stop while opening swallow the next turn", async () => {
+    bindClaudeSession("s1", "sess_1", "/repo");
+    const opened = openClaudeConversation(input([]));
+    // Nothing is spawned yet, so the stop is only noted.
+    await cancelClaudeTurn("s1");
+    await initialized();
+    emit({ type: "system", subtype: "init", session_id: "sess_1" });
+    await opened;
+    const turn = sendClaudeTurn({ ...input([]), text: "go on" });
+    await waitFor(() => parse().some((m) => m.type === "user"), "prompt");
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
+  });
+
+  it("lets Claude read the folders it is given, and only read", async () => {
+    const opened = openClaudeConversation(
+      input([], { readableDirs: ["/data/App Support/history/s1"] }),
+    );
+    await initialized();
+    emit({ type: "system", subtype: "init", session_id: "sess_1" });
+    await opened;
+    const settings = JSON.parse(
+      spawned[0][spawned[0].indexOf("--settings") + 1],
+    );
+    expect(settings.permissions).toEqual({
+      allow: ["Read(//data/App Support/history/s1/**)"],
+    });
   });
 });
 

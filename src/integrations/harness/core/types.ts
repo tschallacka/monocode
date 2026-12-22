@@ -163,6 +163,9 @@ export type ApprovalDecision = "allow" | "deny";
 /** The turn is connecting or has just ended; retain the follow-up for later. */
 export class TurnNotReadyError extends Error {}
 
+/** The provider no longer has the conversation this session is bound to. */
+export class ConversationMissingError extends Error {}
+
 export type HarnessSessionInput = {
   sessionId: string;
   cwd: string;
@@ -183,6 +186,8 @@ export type HarnessSessionInput = {
   controlsAgents?: boolean;
   /** Grants this normal turn access to MonoCode's scoped app CLI. */
   appAccess?: boolean;
+  /** Folders outside `cwd` the agent may read without asking. */
+  readableDirs?: string[];
   onEvent: (event: HarnessEvent) => void;
 };
 

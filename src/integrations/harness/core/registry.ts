@@ -11,10 +11,12 @@ import type { PrContent } from "../../../features/source-control/model/gitText";
 import { hasLiveCatalog } from "../../../features/sessions/model/models";
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion";
 import type { NativeCommandProvider } from "./nativeCommands";
+import { ConversationMissingError } from "./types";
 import type {
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
+  HarnessSessionInput,
   RewindLastTurnInput,
   RewindLastTurnResult,
   SendTurnInput,
@@ -58,6 +60,11 @@ export type HarnessAdapter = {
   canSteer?: boolean;
   commands?: NativeCommandProvider;
   sendTurn(input: SendTurnInput): Promise<void>;
+  /**
+   * Resume the bound conversation without a message. Throws
+   * `ConversationMissingError` when the provider no longer has it.
+   */
+  openConversation?(input: HarnessSessionInput): Promise<void>;
   /** Trigger provider-owned compaction outside MonoCode's normal user-turn path. */
   compactContext?(input: CompactContextInput): Promise<void>;
   /** Rewind provider state so the last user turn can be replaced. */
@@ -270,6 +277,45 @@ export function isLiveHarness(id: HarnessId): boolean {
 
 export function listHarnesses(): HarnessAdapter[] {
   return [...adapters.values()];
+}
+
+export function canOpenHarnessConversation(id: HarnessId): boolean {
+  const adapter = adapters.get(id);
+  return adapter?.live === true && adapter.openConversation != null;
+}
+
+/**
+ * Resumes the session's conversation ahead of its turn, on the process that
+ * turn will use. Resolves false when the provider no longer has it: the
+ * message for a new conversation carries more than the next one of an old one.
+ */
+export function openHarnessConversation(
+  input: HarnessSessionInput & { harness: HarnessId },
+): Promise<boolean> {
+  return queueSessionOperation(input.sessionId, async () => {
+    const adapter = requireHarness(input.harness);
+    if (!adapter.live || !adapter.openConversation) return true;
+    cancelIdlePark(input.sessionId);
+    // The process gets its app credential when it is spawned.
+    const controlled = typeof isTauri === "function" && isTauri();
+    if (controlled)
+      await invoke("control_authorize_turn", {
+        sessionId: input.sessionId,
+        cwd: input.cwd,
+        appAccess: input.appAccess === true,
+      });
+    try {
+      await adapter.openConversation(input);
+      return true;
+    } catch (error) {
+      if (error instanceof ConversationMissingError) return false;
+      throw error;
+    } finally {
+      if (controlled)
+        await invoke("control_turn_finished", { sessionId: input.sessionId });
+      scheduleIdlePark(input.harness, input.sessionId);
+    }
+  });
 }
 
 export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {

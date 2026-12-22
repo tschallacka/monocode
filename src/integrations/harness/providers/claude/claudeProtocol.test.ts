@@ -10,6 +10,8 @@ import {
   askUserQuestionAllowInput,
   buildClaudeSpawnArgs,
   buildClaudeUserMessage,
+  claudeReadRule,
+  resumeTargetMissing,
   contextFromResult,
   contextUsedFromAssistant,
   extractExitPlanModePlan,
@@ -43,6 +45,40 @@ import {
   usageLimitFromRateLimitEvent,
   isReplayedTaskNotificationResult,
 } from "./claudeProtocol";
+
+describe("resumeTargetMissing", () => {
+  const errors = ["No conversation found with session ID: abc"];
+
+  it("reads the reason, or the words of versions without one", () => {
+    expect(
+      resumeTargetMissing({ startup_failure_reason: "resume_target_not_found" }),
+    ).toBe(true);
+    expect(resumeTargetMissing({ is_error: true, errors })).toBe(true);
+  });
+
+  it("leaves every other failure alone", () => {
+    expect(
+      resumeTargetMissing({ is_error: true, errors: ["Overloaded"] }),
+    ).toBe(false);
+    expect(
+      resumeTargetMissing({ is_error: true, startup_failure_reason: "auth" }),
+    ).toBe(false);
+    expect(
+      resumeTargetMissing({ subtype: "success", result: errors[0] }),
+    ).toBe(false);
+  });
+});
+
+describe("claudeReadRule", () => {
+  it("writes an absolute folder the way Claude Code matches it", () => {
+    expect(claudeReadRule("/data/history/s1/")).toBe(
+      "Read(//data/history/s1/**)",
+    );
+    expect(claudeReadRule("C:\\Users\\me\\history")).toBe(
+      "Read(//c/Users/me/history/**)",
+    );
+  });
+});
 
 describe("runtimeModeToPermission", () => {
   it("maps runtime modes onto Claude permission flags", () => {

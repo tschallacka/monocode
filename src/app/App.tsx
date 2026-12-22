@@ -331,6 +331,8 @@ import {
   transferHarnessSessionAccount,
   cancelHarnessTurn,
   canCompactHarnessContext,
+  canOpenHarnessConversation,
+  openHarnessConversation,
   canRewindHarnessLastTurn,
   canSteerHarness,
   compactHarnessContext,
@@ -385,6 +387,17 @@ import {
   wrapHandoffPrompt,
 } from "../features/sessions/model/handoff";
 import { requestOutgoingHandoff } from "../features/sessions/model/handoffTurn";
+import {
+  heldLostConversationNote,
+  holdLostConversationNote,
+  lostConversationNote,
+  lostConversationNoteDelivered,
+  lostConversationStatus,
+} from "../features/sessions/model/lostConversation";
+import {
+  exportSessionHistory,
+  sessionHistoryDir,
+} from "../platform/tauri/sessionHistory";
 import {
   applyBtwHarnessEvent,
   btwTurnHarness,
@@ -8663,28 +8676,33 @@ function Workspace({
               return;
             }
           }
+          let historyDir: string | null = null;
+          const turnInput = () => ({
+            harness: current.harness,
+            sessionId,
+            cwd: workCwd,
+            model: current.model,
+            modelSettings: current.modelSettings,
+            providerAccountId,
+            runtimeMode: current.runtimeMode,
+            ephemeral: current.ephemeral === true,
+            codexStore: mono ? ("mono" as const) : undefined,
+            intent: intent === "orchestrate" ? ("plan" as const) : intent,
+            // A /operator user turn enables app access for this thread;
+            // orchestration leads retain their separate control access.
+            controlsAgents:
+              operatorAccess ||
+              orchestrator.run(sessionId)?.status === "active",
+            appAccess: operatorAccess,
+            ...(historyDir ? { readableDirs: [historyDir] } : {}),
+            onEvent: routeTurnEvent,
+          });
           const sendTurn = (text: string, turnAttachments = prepared) =>
             sendHarnessTurn({
-              harness: current.harness,
-              sessionId,
-              cwd: workCwd,
-              model: current.model,
-              modelSettings: current.modelSettings,
-              providerAccountId,
-              runtimeMode: current.runtimeMode,
-              ephemeral: current.ephemeral === true,
-              codexStore: mono ? "mono" : undefined,
-              intent: intent === "orchestrate" ? "plan" : intent,
-              // A /operator user turn enables app access for this thread;
-              // orchestration leads retain their separate control access.
-              controlsAgents:
-                operatorAccess ||
-                orchestrator.run(sessionId)?.status === "active",
-              appAccess: operatorAccess,
+              ...turnInput(),
               text,
               attachments: turnAttachments,
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),
-              onEvent: routeTurnEvent,
             });
           let sendText = orchestrator.prompt(
             sessionId,
@@ -8700,15 +8718,7 @@ function Workspace({
                 : turnPrompt,
             ),
           );
-          if (monoRotation) {
-            if (current.harness === "codex" && current.providerSessionId) {
-              await migrateMonoCodexSession({
-                sessionId,
-                threadId: current.providerSessionId,
-                cwd: workCwd,
-                providerAccountId,
-              });
-            }
+          const startOver = async () => {
             await forgetHarnessSession(current.harness, sessionId);
             const fresh = (session: Session) =>
               session.id === sessionId
@@ -8721,7 +8731,44 @@ function Workspace({
             current = fresh(current);
             sessionsRef.current = sessionsRef.current.map(fresh);
             setSessions((prev) => prev.map(fresh));
+          };
+          if (monoRotation) {
+            if (current.harness === "codex" && current.providerSessionId) {
+              await migrateMonoCodexSession({
+                sessionId,
+                threadId: current.providerSessionId,
+                cwd: workCwd,
+                providerAccountId,
+              });
+            }
+            await startOver();
             saveMonoRotation(sessionId, monoRotation.rotation);
+          } else if (
+            current.providerSessionId &&
+            canOpenHarnessConversation(current.harness)
+          ) {
+            historyDir = await sessionHistoryDir(sessionId).catch(() => null);
+            const found = await openHarnessConversation(turnInput());
+            if (turnGen.current.get(sessionId) !== gen) return;
+            if (!found) {
+              const history = await exportSessionHistory(sessionId).catch(
+                (error: unknown) => {
+                  console.warn("[monocode] session history", error);
+                  return null;
+                },
+              );
+              if (turnGen.current.get(sessionId) !== gen) return;
+              historyDir = history?.dir ?? null;
+              await startOver();
+              holdLostConversationNote(
+                sessionId,
+                lostConversationNote(current.harness, history),
+              );
+              routeTurnEvent({
+                type: "status",
+                text: lostConversationStatus(current.harness, history),
+              });
+            }
           }
           // The agent's soul and memory live in its folder. A native session
           // is handed them once, and memory again only when it changes.
@@ -8806,12 +8853,17 @@ function Workspace({
               `<monocode_app>\n${handAgent ? "App access is always enabled in this thread." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start sessions, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` when you need the exact commands and JSON fields. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the user's sidebar under this session without opening; the user opens them when they want. Only set placement right or down, or reveal:true, when the user asks to see a session open or side by side. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</monocode_app>`,
             );
           }
+          const lostNote = rawCommand
+            ? undefined
+            : heldLostConversationNote(sessionId);
+          if (lostNote) appContext.push(lostNote);
           // A Mono reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
           if (mono && !rawCommand) sendText = monoTurn(sendText, appContext);
           else if (appContext.length)
             sendText += `\n\n${appContext.join("\n\n")}`;
           await sendTurn(sendText);
+          if (lostNote) lostConversationNoteDelivered(sessionId);
           if (agentFiles) {
             recordAgentContext(
               sessionId,

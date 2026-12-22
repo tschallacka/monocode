@@ -8,6 +8,8 @@ import {
   HARNESS_IDLE_PARK_MS,
   bindHarnessSession,
   canCompactHarnessContext,
+  canOpenHarnessConversation,
+  openHarnessConversation,
   canRunHarnessTextPrompt,
   runHarnessTextPrompt,
   canRewindHarnessLastTurn,
@@ -22,7 +24,11 @@ import {
   sendHarnessTurn,
   type HarnessAdapter,
 } from "./registry";
-import type { SendTurnInput, SteerTurnInput } from "./types";
+import {
+  ConversationMissingError,
+  type SendTurnInput,
+  type SteerTurnInput,
+} from "./types";
 import { registerBuiltinHarnesses } from "./register";
 
 function stub(
@@ -63,6 +69,29 @@ describe("harness registry", () => {
         .filter((id) => id === "claude" || id === "codex" || id === "cursor")
         .sort(),
     ).toEqual(["claude", "codex", "cursor"]);
+  });
+
+  it("tells a conversation the provider dropped from one it could not open", async () => {
+    const input = {
+      harness: "claude" as const,
+      sessionId: "s1",
+      cwd: "/repo",
+      model: "m",
+      runtimeMode: "auto" as const,
+      onEvent: () => {},
+    };
+    const openConversation = vi.fn(async () => {});
+    registerHarness(stub("claude", { openConversation }));
+    expect(canOpenHarnessConversation("claude")).toBe(true);
+    expect(await openHarnessConversation(input)).toBe(true);
+    openConversation.mockRejectedValueOnce(new ConversationMissingError("x"));
+    expect(await openHarnessConversation(input)).toBe(false);
+    openConversation.mockRejectedValueOnce(new Error("no binary"));
+    await expect(openHarnessConversation(input)).rejects.toThrow("no binary");
+
+    registerHarness(stub("claude"));
+    expect(canOpenHarnessConversation("claude")).toBe(false);
+    expect(await openHarnessConversation(input)).toBe(true);
   });
 
   it("announces readiness when the provider accepts, while preserving the caller's acceptance callback", async () => {
