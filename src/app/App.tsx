@@ -17,6 +17,7 @@ import {
 import { acceptQuickLaunch } from "./model/quickLaunchSession";
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach";
+import { usePromptUsage } from "./hooks/usePromptUsage";
 import { HarnessEventQueue } from "./model/harnessFlush";
 import { noteStreamApplied } from "../features/sessions/model/streamingPerformance";
 import { updateSessionState } from "./model/sessionState";
@@ -2996,6 +2997,7 @@ function Workspace({
     setSessions,
     keepSessionIds: keptThreadIds,
   });
+  usePromptUsage(sessions);
 
   const activateTab = useCallback(
     (

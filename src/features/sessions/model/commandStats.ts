@@ -183,14 +183,15 @@ function sum<T>(items: Iterable<T>, value: (item: T) => number): number {
 }
 
 /**
- * Measures commands while they run. One `ps` serves every command on screen,
- * nothing runs when there are none, and the numbers outlive the command so its
- * row can still say what it cost.
+ * Measures commands while they run. One `ps` serves every command on screen
+ * and every observer, nothing runs when there are none, and the numbers
+ * outlive the command so its row can still say what it cost.
  */
 export class CommandStatsMonitor {
   private entries = new Map<string, Entry>();
   private running = new Map<string, number>();
   private listeners = new Set<() => void>();
+  private observers = new Set<(processes: OwnedProcess[]) => void>();
   private focused = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private due = 0;
@@ -247,7 +248,20 @@ export class CommandStatsMonitor {
       const left = (this.running.get(key) ?? 1) - 1;
       if (left > 0) this.running.set(key, left);
       else this.running.delete(key);
-      if (!this.running.size) this.cancel();
+      if (this.idle()) this.cancel();
+    };
+  }
+
+  /**
+   * Hands every sample to `observer` as well, and keeps sampling for it until
+   * the returned function is called.
+   */
+  observe(observer: (processes: OwnedProcess[]) => void): () => void {
+    this.observers.add(observer);
+    this.schedule(FIRST_SAMPLE_MS);
+    return () => {
+      this.observers.delete(observer);
+      if (this.idle()) this.cancel();
     };
   }
 
@@ -278,8 +292,12 @@ export class CommandStatsMonitor {
     };
   }
 
+  private idle(): boolean {
+    return !this.running.size && !this.observers.size;
+  }
+
   private schedule(delay: number) {
-    if (this.sampling || !this.running.size) return;
+    if (this.sampling || this.idle()) return;
     const due = Date.now() + delay;
     if (this.timer != null) {
       if (this.due <= due) return;
@@ -300,6 +318,7 @@ export class CommandStatsMonitor {
     try {
       const processes = await this.list();
       this.apply(processes);
+      for (const observer of this.observers) observer(processes);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.update((entry) => ({ ...entry.stats, error: message }));

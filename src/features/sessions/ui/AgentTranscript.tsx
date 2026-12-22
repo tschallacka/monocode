@@ -1,5 +1,7 @@
 import { BashRunRow } from "./BashRunRow";
 import { CommandStatsButton } from "./CommandStatsButton";
+import { PromptUsageGraphs } from "./PromptUsageGraphs";
+import { promptUsage } from "../model/promptUsage";
 import {
   ArrowUp,
   Check,
@@ -30,6 +32,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -1657,6 +1660,11 @@ function AgentTranscriptComponent({
                     onToggle={() => toggleWork(turnId, workOpen)}
                   />
                 )}
+                {/* Under the last turn only: the others are over, and this one
+                    folds its graphs away when it is too. */}
+                {isLastTurn && !inlineWork && foldFinishedWork ? (
+                  <LivePromptUsage startedAt={startedAt} running={!settled} />
+                ) : null}
               </TurnRow>
             );
             return (
@@ -3084,6 +3092,50 @@ function UserMessageBlock({
     </div>
   );
 }
+
+/**
+ * The graphs under a running prompt's status line. They come in once there is
+ * a stretch to draw, and fold away with their last shape when the turn ends.
+ */
+function LivePromptUsage({
+  startedAt,
+  running,
+}: {
+  startedAt?: number;
+  running: boolean;
+}) {
+  const sessionId = useContext(ToolDetailSession);
+  const visible = useContext(TranscriptVisibility);
+  const read = () => promptUsage.points(sessionId);
+  const points = useSyncExternalStore(
+    visible ? promptUsage.subscribe : neverChanges,
+    read,
+    read,
+  );
+  // A follow-up can start before the session was ever idle; the graph is
+  // about this prompt.
+  const own = useMemo(
+    () =>
+      startedAt == null
+        ? points
+        : points.filter((point) => point.at >= startedAt),
+    [points, startedAt],
+  );
+  const drawable = running && own.length > 1;
+  const last = useRef(own);
+  if (drawable) last.current = own;
+  return (
+    <TurnRow folded={!drawable}>
+      {() =>
+        last.current.length > 1 ? (
+          <PromptUsageGraphs points={last.current} startedAt={startedAt} />
+        ) : null
+      }
+    </TurnRow>
+  );
+}
+
+const neverChanges = () => () => {};
 
 /**
  * Animate one fold, then release its contents. Closed work must not retain
@@ -4988,6 +5040,7 @@ function ActivityToolRow({
           >
             {summary}
           </div>
+          {stats}
           <ToolCallStatusIcon state={state} />
           <button
             type="button"
