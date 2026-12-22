@@ -8,7 +8,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { spawnChild } from "./child";
-import { registerHarness, sendHarnessTurn, type HarnessAdapter } from "./registry";
+import {
+  openHarnessConversation,
+  registerHarness,
+  sendHarnessTurn,
+  type HarnessAdapter,
+} from "./registry";
 import type { SendTurnInput } from "./types";
 
 describe("session environment in turns", () => {
@@ -64,5 +69,41 @@ describe("session environment in turns", () => {
       "harness_spawn",
       expect.objectContaining({ env: { TOKEN: "b" } }),
     );
+  });
+
+  it("opens a conversation with the variables its turn will have", async () => {
+    mocks.invoke.mockResolvedValue(42);
+    const stopSession = vi.fn(async () => undefined);
+    registerHarness({
+      id: "claude",
+      live: true,
+      async sendTurn() {},
+      openConversation: (input) =>
+        spawnChild(input.sessionId, "claude", [], input.cwd).then(() => {}),
+      async steerTurn() {},
+      async cancelTurn() {},
+      respondApproval() {},
+      stopSession,
+      async forgetSession() {},
+      bindSession() {},
+    });
+    const input = {
+      harness: "claude" as const,
+      sessionId: "s2",
+      cwd: "/tmp",
+      model: "m",
+      runtimeMode: "auto" as const,
+      env: { CLAUDE_CONFIG_DIR: "/other" },
+      onEvent: () => undefined,
+    };
+    await openHarnessConversation(input);
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      "harness_spawn",
+      expect.objectContaining({ env: { CLAUDE_CONFIG_DIR: "/other" } }),
+    );
+    // The turn finds the process already running with them.
+    stopSession.mockClear();
+    await sendHarnessTurn({ ...input, text: "hi" });
+    expect(stopSession).not.toHaveBeenCalled();
   });
 });

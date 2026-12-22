@@ -1,4 +1,4 @@
-import { TurnNotReadyError } from "../../core/types";
+import { ConversationMissingError, TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
 import type {
@@ -37,6 +37,7 @@ import {
   turnMetricsFromResult,
   buildClaudeSpawnArgs,
   buildClaudeUserMessage,
+  claudeReadRule,
   artifactTitleField,
   buildControlRequest,
   buildControlResponse,
@@ -70,6 +71,7 @@ import {
   previewFromTool,
   resolveClaudeApiModelId,
   runtimeModeToPermission,
+  resumeTargetMissing,
   sessionIdFromMessage,
   statusTextFromSystem,
   streamDeltaFromEvent,
@@ -197,6 +199,8 @@ type Live = {
   compactionConfirmed: boolean;
   /** Control requests waiting on Claude's answer, by request id. */
   controlReplies?: Map<string, (response: Record<string, unknown>) => void>;
+  /** Claude Code no longer has the conversation this process was to resume. */
+  conversationMissing: boolean;
 };
 
 type Resume = {
@@ -206,6 +210,7 @@ type Resume = {
 };
 
 const INIT_TIMEOUT_MS = 8_000;
+const CONVERSATION_MISSING = "Claude Code no longer has this conversation.";
 /** MonoCode docks mod panes beside the chat, as a fullscreen terminal does. */
 const MOD_VIEWPORT = { columns: 100, rows: 40, isFullscreen: true };
 /**
@@ -264,6 +269,22 @@ export async function sendClaudeTurn(input: SendTurnInput): Promise<void> {
       }
     });
   await live.turns;
+}
+
+/**
+ * Starts the process the next turn will use. Claude Code deletes old
+ * transcripts, and says so only when asked to resume one, so this throws
+ * `ConversationMissingError` before a message is written for it.
+ */
+export async function openClaudeConversation(
+  input: HarnessSessionInput,
+): Promise<void> {
+  try {
+    await ensureLive(input);
+  } finally {
+    // A stop while starting is the caller's to act on, not the next turn's.
+    cancelledThreads.delete(input.sessionId);
+  }
 }
 
 export async function compactClaudeContext(
@@ -652,6 +673,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     pendingAssistantBoundary: false,
     manualCompaction: false,
     compactionConfirmed: false,
+    conversationMissing: false,
   };
   liveRef.current = live;
 
@@ -666,7 +688,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       liveByThread.delete(input.sessionId);
       disconnectModHost(input.sessionId);
       const current = liveRef.current;
-      if (!current?.muteUpdates) {
+      if (!current?.muteUpdates && !current?.conversationMissing) {
         (current?.onEvent ?? input.onEvent)({ type: "session.ended", code });
       }
       current?.turnFailed?.(new Error("Claude Code exited"));
@@ -702,6 +724,9 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       buildControlRequest(live.initRequestId, { subtype: "initialize" }),
     );
     await waitForInit(live, INIT_TIMEOUT_MS);
+    if (live.conversationMissing) {
+      throw new ConversationMissingError(CONVERSATION_MISSING);
+    }
     live.onEvent({
       type: "session.providerBound",
       providerSessionId: live.claudeSessionId,
@@ -724,7 +749,10 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     return live;
   } catch (error) {
     await stopClaudeSession(input.sessionId);
-    throw error;
+    // The process is gone by then, so writing to it can fail first.
+    throw live.conversationMissing
+      ? new ConversationMissingError(CONVERSATION_MISSING)
+      : error;
   }
 }
 
@@ -819,6 +847,15 @@ function handleLine(sessionId: string, live: Live, line: string): void {
   }
 
   if (live.muteUpdates) return;
+
+  if (type === "result" && resumeTargetMissing(rec)) {
+    // Startup reports it, not the user's turn: whoever opened the
+    // conversation decides what takes its place.
+    live.conversationMissing = true;
+    live.turnFailed?.(new ConversationMissingError(CONVERSATION_MISSING));
+    markInitialized(live);
+    return;
+  }
 
   const sessionIdFromLine = sessionIdFromMessage(rec);
   if (sessionIdFromLine && sessionIdFromLine !== live.claudeSessionId) {
@@ -2066,6 +2103,11 @@ function launchOptions(
   if (autoCompactWindow > 0) {
     settings.env = {
       CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(autoCompactWindow),
+    };
+  }
+  if (input.readableDirs?.length) {
+    settings.permissions = {
+      allow: input.readableDirs.map(claudeReadRule),
     };
   }
   return {

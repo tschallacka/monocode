@@ -174,6 +174,8 @@ export {
   requireHarness,
   isLiveHarness,
   sendHarnessTurn,
+  openHarnessConversation,
+  canOpenHarnessConversation,
   compactHarnessContext,
   canCompactHarnessContext,
   steerHarnessTurn,

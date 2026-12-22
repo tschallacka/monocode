@@ -51,6 +51,7 @@ mod remote_ssh;
 mod resources;
 mod search;
 mod session_env;
+mod session_history;
 mod session_store;
 mod skills;
 pub mod ssh_askpass;
@@ -550,6 +551,8 @@ pub fn run() {
             mono_transcript::mono_session_upsert,
             mono_transcript::mono_session_find,
             session_store::session_delete,
+            session_history::session_history_export,
+            session_history::session_history_dir,
             session_store::session_set_archived,
             session_store::session_set_pinned,
             session_store::session_set_linked_work_item,

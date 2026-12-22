@@ -69,6 +69,18 @@ pub(crate) fn is_indexed(conn: &Connection, id: &str) -> rusqlite::Result<bool> 
     )
 }
 
+pub(crate) fn all_blocks(conn: &Connection, id: &str) -> rusqlite::Result<Value> {
+    let mut statement =
+        conn.prepare("SELECT block_json FROM mono_blocks WHERE session_id = ?1 ORDER BY seq")?;
+    let blocks = statement
+        .query_map([id], |row| {
+            let raw: String = row.get(0)?;
+            serde_json::from_str::<Value>(&raw).map_err(|e| invalid(&e.to_string()))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!(blocks))
+}
+
 pub(crate) fn matching_blocks(
     conn: &Connection,
     id: &str,
