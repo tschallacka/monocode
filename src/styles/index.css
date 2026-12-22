@@ -2565,9 +2565,10 @@ html:not(.theme-light) .markdown-code-token {
   opacity: 1;
 }
 
+/* Thinking reads as conversation, one shade quieter than what the agent says. */
 .agent-reasoning.agent-markdown p,
 .agent-reasoning.agent-markdown li {
-  color: color-mix(in srgb, var(--color-content) 48%, transparent);
+  color: color-mix(in srgb, var(--color-content) 68%, transparent);
 }
 
 .agent-reasoning.agent-markdown p strong,
@@ -2576,7 +2577,7 @@ html:not(.theme-light) .markdown-code-token {
 .agent-reasoning.agent-markdown li strong,
 .agent-reasoning.agent-markdown li em,
 .agent-reasoning.agent-markdown li [data-streamdown="strong"] {
-  color: color-mix(in srgb, var(--color-content) 62%, transparent) !important;
+  color: color-mix(in srgb, var(--color-content) 82%, transparent) !important;
 }
 
 .agent-markdown .mermaid-block svg {
@@ -3756,16 +3757,6 @@ html.theme-light .mono-pill {
     var(--word-fade-ease, ease-out) both;
 }
 
-@keyframes zen-thinking-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 0.9;
-  }
-}
-
 .mono-details-panel[data-open="false"] {
   display: none;
 }
@@ -3806,11 +3797,6 @@ html.theme-light .mono-pill {
   }
 }
 
-/* The thinking line breathes while reasoning streams in. */
-.zen-thinking-pulse {
-  animation: zen-thinking-pulse 1.8s ease-in-out infinite;
-}
-
 @keyframes zen-spin {
   to {
     transform: rotate(360deg);
@@ -3827,8 +3813,7 @@ html.theme-light .mono-pill {
   .zen-phase-step[data-entering],
   .zen-phase-step[data-entering]::before,
   .zen-phase-step[data-entering]::after,
-  .zen-tool-spin,
-  .zen-thinking-pulse {
+  .zen-tool-spin {
     animation: none;
   }
 

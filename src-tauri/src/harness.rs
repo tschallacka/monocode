@@ -1745,6 +1745,7 @@ pub async fn bash_mode_exec(
         let mut child =
             spawn_managed(&mut cmd).map_err(|e| format!("Failed to run {shell}: {e}"))?;
         let pid = child.id();
+        let _listed = crate::resources::BashRoot::register(&id, pid, cwd.as_deref());
         let stdout = Arc::new(Mutex::new(BashModeStream::default()));
         let stderr = Arc::new(Mutex::new(BashModeStream::default()));
         let readers = [

@@ -1,4 +1,5 @@
 import { BashRunRow } from "./BashRunRow";
+import { CommandStatsButton } from "./CommandStatsButton";
 import {
   ArrowUp,
   Check,
@@ -145,11 +146,12 @@ import {
   foldableWork,
   foldedBlocks,
   groupTurnItems,
-  initialThinkingIndex,
   isFailedStatus,
   isIncompleteTool,
+  isNarrationBlock,
   isSubagentBlock,
   isThinkingBlock,
+  isThinkingItem,
   lastActivityIndex,
   liveRunStartIndex,
   isProseBlock,
@@ -163,6 +165,7 @@ import {
   subagentReport,
   toolCallLabel,
   toolCallState,
+  toolCategory,
   turnCopyText,
   workKind,
   workSummaryLine,
@@ -1258,7 +1261,6 @@ function AgentTranscriptComponent({
             // Earlier activity groups have already been followed by prose or
             // more work. Only the last one can still be the live group.
             const foldedAt = lastActivityIndex(items);
-            const initialThinkingAt = initialThinkingIndex(items);
             const startedAt =
               userBlock?.startedAt ??
               habit?.at ??
@@ -1286,7 +1288,8 @@ function AgentTranscriptComponent({
               items
                 .slice(foldedAt + 1)
                 .some(
-                  (item) => item.type === "block" && isProseBlock(item.block),
+                  (item) =>
+                    item.type === "block" && isNarrationBlock(item.block),
                 );
             const workStillRunning = activityStillRunning(turn);
             // New turns carry immutable model provenance. Legacy turns do not,
@@ -1479,6 +1482,25 @@ function AgentTranscriptComponent({
               flush();
               if (pending.length) extrasTail = turnExtras(pending);
             }
+            // Whether the row above is one of the work's own lines rather than
+            // text. Work folded away is not there to sit under.
+            const sitsUnderLine = (itemIndex: number) => {
+              let above = itemIndex - 1;
+              while (
+                fold &&
+                !workOpen &&
+                above >= fold.start &&
+                above <= fold.end &&
+                items[above].type !== "subagents" &&
+                !isThinkingItem(items[above])
+              )
+                above -= 1;
+              return (
+                items[above]?.type === "activity" ||
+                items[above]?.type === "subagents" ||
+                (showFoldLine && above < foldLineAt && itemIndex >= foldLineAt)
+              );
+            };
             const renderItem = (item: TurnItem, itemIndex: number) =>
               item.type === "subagents" && !inlineWork ? (
                 <SubagentStack
@@ -1498,11 +1520,6 @@ function AgentTranscriptComponent({
                     onApproval={onApproval}
                     onOpenFile={onOpenFile}
                     onOpenDiff={onOpenDiff}
-                  />
-                ) : itemIndex === initialThinkingAt ? (
-                  <InitialThinking
-                    key={item.blocks[0].id}
-                    live={visible && !settled}
                   />
                 ) : (
                   <ActivityPhases
@@ -1545,10 +1562,7 @@ function AgentTranscriptComponent({
                   // Prose reads the same wherever it lands: under the fold
                   // line at the top of the turn, or under the work it follows.
                   underLine={
-                    isProseBlock(item.block) &&
-                    (items[itemIndex - 1]?.type === "activity" ||
-                      items[itemIndex - 1]?.type === "subagents" ||
-                      (itemIndex === foldLineAt && showFoldLine))
+                    isNarrationBlock(item.block) && sitsUnderLine(itemIndex)
                   }
                   onApproval={onApproval}
                   onSaveNote={onSaveNote}
@@ -1633,6 +1647,7 @@ function AgentTranscriptComponent({
                     live={live}
                     expandable={!!fold}
                     open={workOpen && !!fold}
+                    rail={!!fold && !isThinkingItem(items[fold.start])}
                     onToggle={() => toggleWork(turnId, workOpen)}
                   />
                 )}
@@ -1671,34 +1686,56 @@ function AgentTranscriptComponent({
                       if (itemIndex !== fold.start) return [];
                       return [
                         foldLineRow,
-                        <TurnRow key="work-details" folded={!workOpen}>
-                          {() =>
-                            foldWork.map(({ entry, index }, offset) => (
-                              <div
-                                key={turnItemKey(entry)}
-                                data-transcript-search-item
-                                data-transcript-search-current={
-                                  isCurrentItem(entry) || undefined
-                                }
-                                className={`flow-root pb-1 last:pb-0 pl-5 zen-fold-rail ${
-                                  offset === foldWork.length - 1
-                                    ? "zen-fold-tail"
-                                    : ""
-                                }${
-                                  // Prose the trail holds is the agent talking
-                                  // while it works; the marker lets it read as
-                                  // process, not result.
-                                  entry.type === "block" &&
-                                  isProseBlock(entry.block)
-                                    ? " zen-fold-prose"
-                                    : ""
-                                }`}
-                              >
-                                {renderItem(entry, index)}
-                              </div>
-                            ))
-                          }
-                        </TurnRow>,
+                        ...splitStandalone(foldWork, ({ entry }) =>
+                          isThinkingItem(entry),
+                        ).map(({ standalone, entries }) =>
+                          // A thought is conversation, not work: it keeps its
+                          // place, full width, while the work around it folds.
+                          standalone ? (
+                            <div
+                              key={turnItemKey(entries[0].entry)}
+                              data-transcript-search-item
+                              data-transcript-search-current={
+                                isCurrentItem(entries[0].entry) || undefined
+                              }
+                              className="flow-root pb-1"
+                            >
+                              {renderItem(entries[0].entry, entries[0].index)}
+                            </div>
+                          ) : (
+                            <TurnRow
+                              key={`work:${turnItemKey(entries[0].entry)}`}
+                              folded={!workOpen}
+                            >
+                              {() =>
+                                entries.map(({ entry, index }, offset) => (
+                                  <div
+                                    key={turnItemKey(entry)}
+                                    data-transcript-search-item
+                                    data-transcript-search-current={
+                                      isCurrentItem(entry) || undefined
+                                    }
+                                    className={`flow-root pb-1 last:pb-0 pl-5 zen-fold-rail ${
+                                      offset === entries.length - 1
+                                        ? "zen-fold-tail"
+                                        : ""
+                                    }${
+                                      // Prose the trail holds is the agent talking
+                                      // while it works; the marker lets it read as
+                                      // process, not result.
+                                      entry.type === "block" &&
+                                      isProseBlock(entry.block)
+                                        ? " zen-fold-prose"
+                                        : ""
+                                    }`}
+                                  >
+                                    {renderItem(entry, index)}
+                                  </div>
+                                ))
+                              }
+                            </TurnRow>
+                          ),
+                        ),
                         // Delegated runs sit under the agent's own work, not
                         // among it: they are a second thing the turn is doing,
                         // and reading them as the first steps of the main trail
@@ -1966,23 +2003,6 @@ function DaySeparator({ at }: { at: number }) {
         <span className="font-semibold text-content/75">{day}</span>{" "}
         <span className="text-content/45">{time}</span>
       </span>
-    </div>
-  );
-}
-
-/** Placeholder for private reasoning before the first assistant text arrives. */
-function InitialThinking({
-  live,
-  embedded = false,
-}: {
-  live: boolean;
-  embedded?: boolean;
-}) {
-  return (
-    <div
-      className={`min-w-0 pt-3 pb-1 font-sans text-sm text-content/50 ${embedded ? "" : "px-4"}`}
-    >
-      {live ? <Shimmer duration={1.6}>Thinking…</Shimmer> : "Thinking…"}
     </div>
   );
 }
@@ -2494,7 +2514,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   }
 
   if (block.role === "bash") {
-    return block.bash ? <BashRunRow run={block.bash} /> : null;
+    return block.bash ? <BashRunRow id={block.id} run={block.bash} /> : null;
   }
 
   if (block.role === "tool") {
@@ -2511,7 +2531,16 @@ const TranscriptBlock = memo(function TranscriptBlock({
   }
 
   if (block.role === "reasoning") {
-    return null;
+    if (!block.text.trim()) return null;
+    return (
+      <ThinkingText
+        block={block}
+        cwd={cwd}
+        className={`pb-1 text-content ${embedded ? "" : "px-4"} ${underLine ? "pt-1" : "pt-3"}`}
+        revealOnMount={revealOnMount}
+        onOpenFile={onOpenFile}
+      />
+    );
   }
 
   if (block.role === "tasks") {
@@ -3166,6 +3195,24 @@ function turnItemKey(item: TurnItem): string {
 }
 
 /**
+ * Splits a run so entries that read on their own, like a thought, stand
+ * between the groups they interrupt instead of inside one.
+ */
+function splitStandalone<T>(
+  entries: T[],
+  isStandalone: (entry: T) => boolean,
+): { standalone: boolean; entries: T[] }[] {
+  const segments: { standalone: boolean; entries: T[] }[] = [];
+  for (const entry of entries) {
+    const standalone = isStandalone(entry);
+    const last = segments[segments.length - 1];
+    if (last && !standalone && !last.standalone) last.entries.push(entry);
+    else segments.push({ standalone, entries: [entry] });
+  }
+  return segments;
+}
+
+/**
  * The line a turn's work folds behind: the agent's mark, and the clock —
  * ticking while the agent works, how long it took once it is done. Everything
  * the fold holds stays one click away, so the settled transcript reads as
@@ -3179,6 +3226,7 @@ function WorkFoldLine({
   live = false,
   expandable,
   open,
+  rail,
   onToggle,
 }: {
   title: ReactNode;
@@ -3188,6 +3236,8 @@ function WorkFoldLine({
   live?: boolean;
   expandable: boolean;
   open: boolean;
+  /** The opened work hangs right under this line, so the rail starts here. */
+  rail: boolean;
   onToggle: () => void;
 }) {
   const icon = (
@@ -3252,7 +3302,7 @@ function WorkFoldLine({
       </>
     );
   const row = `flex w-full min-w-0 items-center gap-1.5 px-4 py-1 text-left${
-    open ? " zen-fold-drop" : ""
+    open && rail ? " zen-fold-drop" : ""
   }`;
 
   if (!expandable) {
@@ -3684,34 +3734,33 @@ export function MonoActivityTrail({
         block.taskList ||
         block.plan),
   );
-  // What it said reads as text; the work between hangs on a short timeline.
-  const segments: { prose: boolean; blocks: Block[] }[] = [];
-  for (const block of steps) {
-    const prose = isProseBlock(block);
-    const last = segments[segments.length - 1];
-    if (last && !prose && !last.prose) last.blocks.push(block);
-    else segments.push({ prose, blocks: [block] });
-  }
+  // What it thought and said reads as text; the work between hangs on a short
+  // timeline.
+  const segments = splitStandalone(steps, isNarrationBlock);
   return (
     <ol
       aria-label="Activity in chronological order"
       className="flex min-w-0 flex-col gap-3"
     >
       {segments.map((segment) => {
-        const first = segment.blocks[0];
-        if (segment.prose)
+        const first = segment.entries[0];
+        if (segment.standalone)
           return (
             <li
               key={first.id}
               data-mono-activity-block={first.id}
               className="mono-activity-prose min-w-0 px-1 text-content/80"
             >
-              <AgentMarkdown
-                text={first.text}
-                cwd={cwd}
-                onOpenFile={onOpenFile}
-                className="mono-run-report"
-              />
+              {isThinkingBlock(first) ? (
+                <ThinkingText block={first} cwd={cwd} onOpenFile={onOpenFile} />
+              ) : (
+                <AgentMarkdown
+                  text={first.text}
+                  cwd={cwd}
+                  onOpenFile={onOpenFile}
+                  className="mono-run-report"
+                />
+              )}
             </li>
           );
         return (
@@ -3719,7 +3768,7 @@ export function MonoActivityTrail({
             key={first.id}
             className="mono-activity-steps flex min-w-0 flex-col px-1"
           >
-            {segment.blocks.map((block, step) => (
+            {segment.entries.map((block, step) => (
               <div
                 key={block.id}
                 data-mono-activity-block={block.id}
@@ -3731,8 +3780,10 @@ export function MonoActivityTrail({
                   className={`absolute left-[2.5px] w-px bg-content/12 ${
                     step === 0 ? "top-[13px]" : "top-0"
                   } ${
-                    step === segment.blocks.length - 1 ? "h-[13px]" : "bottom-0"
-                  } ${segment.blocks.length === 1 ? "hidden" : ""}`}
+                    step === segment.entries.length - 1
+                      ? "h-[13px]"
+                      : "bottom-0"
+                  } ${segment.entries.length === 1 ? "hidden" : ""}`}
                 />
                 <span
                   aria-hidden="true"
@@ -4249,14 +4300,28 @@ function SubagentPanel({
            * another, and the inner one can never reach its own last row.
            */
           <div className="flex min-w-0 flex-col pb-1">
-            <ActivityPhases
-              blocks={stepBlocks}
-              cwd={cwd}
-              done={!active}
-              padded={false}
-              onOpenFile={onOpenFile}
-              onOpenDiff={onOpenDiff}
-            />
+            {splitStandalone(stepBlocks, isThinkingBlock).map(
+              ({ standalone, entries }, index, segments) =>
+                standalone ? (
+                  <ThinkingText
+                    key={entries[0].id}
+                    block={entries[0]}
+                    cwd={cwd}
+                    className="py-1"
+                    onOpenFile={onOpenFile}
+                  />
+                ) : (
+                  <ActivityPhases
+                    key={entries[0].id}
+                    blocks={entries}
+                    cwd={cwd}
+                    done={!active || index < segments.length - 1}
+                    padded={false}
+                    onOpenFile={onOpenFile}
+                    onOpenDiff={onOpenDiff}
+                  />
+                ),
+            )}
             {report ? (
               <div className="zen-phase-step py-1">
                 {failed ? (
@@ -4438,11 +4503,19 @@ function SubagentTranscriptView({
                 key={item.block.id}
                 className="min-w-0 px-4 pt-3 pb-1 text-content"
               >
-                <AgentMarkdown
-                  text={item.block.text}
-                  cwd={cwd}
-                  onOpenFile={onOpenFile}
-                />
+                {isThinkingBlock(item.block) ? (
+                  <ThinkingText
+                    block={item.block}
+                    cwd={cwd}
+                    onOpenFile={onOpenFile}
+                  />
+                ) : (
+                  <AgentMarkdown
+                    text={item.block.text}
+                    cwd={cwd}
+                    onOpenFile={onOpenFile}
+                  />
+                )}
               </div>
             ) : null
           ) : (
@@ -4575,11 +4648,10 @@ function ActivityRow({
 }) {
   if (isThinkingBlock(block)) {
     return (
-      <ActivityThinkingRow
+      <ThinkingText
         block={block}
         cwd={cwd}
-        expandable
-        bare
+        className="py-1"
         onOpenFile={onOpenFile}
       />
     );
@@ -4705,85 +4777,33 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
 }
 
 /**
- * The line that keeps a long think from reading as a stall. Opening the fold
- * around it does not open the thought itself — reasoning is only ever read on
- * purpose, one line until you ask for it.
+ * What the agent thought, in full. It reads as part of the conversation, a
+ * shade quieter than what the agent says, and never hides behind a fold.
  */
-function ActivityThinkingRow({
+function ThinkingText({
   block,
   cwd,
-  expandable = false,
-  bare = false,
+  className = "",
+  revealOnMount,
   onOpenFile,
 }: {
   block: Block;
   cwd?: string;
-  expandable?: boolean;
-  bare?: boolean;
+  className?: string;
+  revealOnMount?: boolean;
   onOpenFile?: (path: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const text = proseSummary(block.text) || "Thinking";
-  // In a group the rail is the bullet, so there is nothing to breathe while
-  // reasoning streams in — the line itself does.
-  const pulse = block.streaming ? "zen-thinking-pulse" : "";
-  const icon = bare ? null : (
-    <Minus
-      className={`size-3.5 shrink-0 text-content/40 ${pulse}`}
-      strokeWidth={1.75}
-    />
-  );
-  const label = (
-    <span
-      className={`min-w-0 flex-1 truncate font-sans text-sm text-content/50 ${
-        bare ? pulse : ""
-      }`}
-    >
-      {text}
-    </span>
-  );
-
-  if (!expandable) {
-    return (
-      <div
-        aria-label={`Thinking: ${text}`}
-        className="flex min-w-0 items-center gap-1.5 py-1"
-      >
-        {icon}
-        {label}
-      </div>
-    );
-  }
-
   return (
-    <div className="flex min-w-0 flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? "Hide thinking" : `Show thinking: ${text}`}
-        onClick={() => setOpen((value) => !value)}
-        className="group flex min-w-0 items-center gap-1.5 py-1 text-left"
-      >
-        {icon}
-        <span
-          className={`min-w-0 flex-1 truncate font-sans text-sm text-content/50 transition-colors duration-200 group-hover:text-content/75 ${
-            bare ? pulse : ""
-          }`}
-        >
-          {/* Open, the body starts with the paragraph the summary came from. */}
-          {open ? "Thinking" : text}
-        </span>
-      </button>
-      {open ? (
-        <div className={`min-w-0 pb-2 ${bare ? "" : "pl-5"}`}>
-          <AgentMarkdown
-            className="agent-reasoning"
-            text={block.text}
-            cwd={cwd}
-            onOpenFile={onOpenFile}
-          />
-        </div>
-      ) : null}
+    <div data-thinking={block.id} className={`min-w-0 ${className}`}>
+      <AgentMarkdown
+        className="agent-reasoning"
+        text={block.text}
+        measurement={streamMeasurement(block)}
+        streaming={block.streaming}
+        revealOnMount={revealOnMount}
+        cwd={cwd}
+        onOpenFile={onOpenFile}
+      />
     </div>
   );
 }
@@ -4895,6 +4915,15 @@ function ActivityToolRow({
     />
   );
 
+  const stats =
+    toolCategory(block) === "run" ? (
+      <CommandStatsButton
+        id={block.id}
+        command={label}
+        running={state === "pending" && !pending}
+      />
+    ) : null;
+
   return (
     <div className="flex min-w-0 flex-col">
       {errorDetail ? (
@@ -4909,6 +4938,7 @@ function ActivityToolRow({
           >
             {summary}
           </div>
+          {stats}
           <ToolCallStatusIcon state={state} />
           <button
             type="button"
@@ -4930,6 +4960,7 @@ function ActivityToolRow({
         >
           {bare ? null : <ActivityToolIcon state={state} live={live} />}
           {summary}
+          {stats}
           {pending ? null : <ToolCallStatusIcon state={state} />}
         </div>
       )}

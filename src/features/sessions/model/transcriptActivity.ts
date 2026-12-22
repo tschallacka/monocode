@@ -135,8 +135,9 @@ function isStatusStep(block: Block): boolean {
 }
 
 /**
- * Foldable work: tool calls, thinking, and edits. An edit still awaiting
- * approval stays out — you cannot judge a diff you cannot see.
+ * Foldable work: tool calls and edits. Thinking is part of the conversation,
+ * not work. An edit still awaiting approval stays out — you cannot judge a
+ * diff you cannot see.
  *
  * A status row ("Advisor reviewed this turn") is turn chrome, not transcript
  * text: it joins the work around it instead of splitting the group. An
@@ -146,7 +147,6 @@ function isStatusStep(block: Block): boolean {
  * neither work nor chrome, so it keeps its own row live and settled alike.
  */
 export function isActivityBlock(block: Block): boolean {
-  if (isThinkingBlock(block)) return true;
   if (block.role === "system") {
     return !block.interjection && !isNoticeBlock(block);
   }
@@ -176,6 +176,11 @@ export function isToolBlock(block: Block): boolean {
 /** Assistant prose with something in it. */
 export function isProseBlock(block: Block): boolean {
   return block.role === "assistant" && !!block.text.trim();
+}
+
+/** Text the agent wrote as it went: what it thought, or what it said. */
+export function isNarrationBlock(block: Block): boolean {
+  return isProseBlock(block) || isThinkingBlock(block);
 }
 
 export function hasReadableText(text: string): boolean {
@@ -497,8 +502,8 @@ export function liveRunStartIndex(turns: Block[][]): number {
 }
 
 /**
- * Fold contiguous runs of tool calls and reasoning into activity groups.
- * Assistant prose always stands on its own, including progress updates between
+ * Fold contiguous runs of tool calls into activity groups. Thinking and
+ * assistant prose always stand on their own, including progress updates between
  * groups, so the readable transcript never disappears into activity chrome.
  *
  * A settled turn puts every kind of process into the trail: interjections and
@@ -511,13 +516,11 @@ export function groupTurnItems(
   options?: { settled?: boolean },
 ): TurnItem[] {
   const settled = options?.settled ?? false;
-  const visible = withoutSupersededInitialThinking(
-    blocks.filter(
-      (block) =>
-        !isIgnoredTurnBlock(block) &&
-        !isHiddenTool(block) &&
-        !isSupersededSyntheticSubagent(block, blocks),
-    ),
+  const visible = blocks.filter(
+    (block) =>
+      !isIgnoredTurnBlock(block) &&
+      !isHiddenTool(block) &&
+      !isSupersededSyntheticSubagent(block, blocks),
   );
   const items: TurnItem[] = [];
   let activity: Block[] = [];
@@ -600,10 +603,10 @@ export function groupMonoTurnItems(
     // Status pings after an answer are not new work that should absorb it.
     if (
       item.type !== "block"
-        ? item.blocks.some(
-            (block) => isToolBlock(block) || isThinkingBlock(block),
-          )
-        : isToolBlock(item.block) || (options?.live && isProseBlock(item.block))
+        ? item.blocks.some(isToolBlock)
+        : isToolBlock(item.block) ||
+          isThinkingBlock(item.block) ||
+          (options?.live && isProseBlock(item.block))
     )
       end = index;
   }
@@ -623,7 +626,7 @@ export function groupMonoTurnItems(
       // A reply already delivered before background work resumed stays put.
       !(boundary < items.length && index === boundary - 1) &&
       (item.type !== "block" ||
-        isProseBlock(item.block) ||
+        isNarrationBlock(item.block) ||
         isToolBlock(item.block))
     ) {
       work.push(...(item.type === "block" ? [item.block] : item.blocks));
@@ -636,60 +639,11 @@ export function groupMonoTurnItems(
   return grouped;
 }
 
-/**
- * Some harnesses publish private reasoning before their first assistant text.
- * Keep it around only while that text has not arrived; if a tool starts first,
- * the reasoning belongs to that activity group and remains visible there.
- */
-function withoutSupersededInitialThinking(blocks: Block[]): Block[] {
-  let start = 0;
-  while (
-    start < blocks.length &&
-    (blocks[start].role === "user" || blocks[start].role === "system")
-  ) {
-    start += 1;
-  }
-
-  let end = start;
-  while (end < blocks.length && isThinkingBlock(blocks[end])) end += 1;
-  if (end === start) return blocks;
-
-  const following = blocks.slice(end);
-  const proseIndex = following.findIndex(isProseBlock);
-  if (proseIndex < 0) return blocks;
-  const toolIndex = following.findIndex(isToolBlock);
-  if (toolIndex >= 0 && toolIndex < proseIndex) return blocks;
-
-  return [...blocks.slice(0, start), ...blocks.slice(end)];
-}
-
-/** The leading reasoning-only activity shown before the first response arrives. */
-export function initialThinkingIndex(items: TurnItem[]): number {
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (
-      item.type === "block" &&
-      (item.block.role === "user" || item.block.role === "system")
-    ) {
-      continue;
-    }
-    if (
-      item.type === "activity" &&
-      item.blocks.length > 0 &&
-      item.blocks.every(isThinkingBlock)
-    ) {
-      return index;
-    }
-    return -1;
-  }
-  return -1;
-}
-
 function isIgnoredTurnBlock(block: Block): boolean {
-  // Keep thinking as a step in the group, so a long think does not read as
-  // the agent having stalled.
-  if (block.role === "reasoning") return !block.text.trim();
-  return block.role === "assistant" && !block.text.trim();
+  return (
+    (block.role === "reasoning" || block.role === "assistant") &&
+    !block.text.trim()
+  );
 }
 
 /** Text the user actually reads: assistant prose, tasks, and plans, not tool chrome. */
@@ -1208,16 +1162,25 @@ export function foldableWork(items: TurnItem[]): WorkFold | undefined {
  * is none.
  */
 function yieldedAt(items: TurnItem[]): number {
-  const index = items.findIndex((item, at) => {
-    const before = items[at - 1];
-    return (
-      item.type === "activity" &&
-      item.blocks.some((block) => !!block.tool?.background) &&
-      before?.type === "block" &&
-      isProseBlock(before.block)
-    );
-  });
-  return index < 0 ? items.length : index;
+  for (let at = 0; at < items.length; at += 1) {
+    const item = items[at];
+    if (
+      item.type !== "activity" ||
+      !item.blocks.some((block) => !!block.tool?.background)
+    )
+      continue;
+    // A thought after the message does not make it any less the answer.
+    let start = at;
+    while (start > 0 && isThinkingItem(items[start - 1])) start -= 1;
+    const before = items[start - 1];
+    if (before?.type === "block" && isProseBlock(before.block)) return start;
+  }
+  return items.length;
+}
+
+/** A thought standing on its own between the turn's work and prose. */
+export function isThinkingItem(item: TurnItem): boolean {
+  return item.type === "block" && isThinkingBlock(item.block);
 }
 
 function isFoldableItem(item: TurnItem): boolean {
@@ -1227,7 +1190,9 @@ function isFoldableItem(item: TurnItem): boolean {
   if (item.type === "subagents") return true;
   return item.type === "activity"
     ? !item.blocks.some(needsApproval)
-    : isProseBlock(item.block);
+    : // The fold reaches across thinking without hiding it, so the turn's
+      // status line stays above the first thought.
+      isNarrationBlock(item.block);
 }
 
 /**
@@ -1239,11 +1204,17 @@ export function firstFoldableIndex(items: TurnItem[]): number {
   return items.findIndex(isFoldableItem);
 }
 
-/** Every block inside a fold, work and commentary alike. */
+/**
+ * What a fold puts away, work and commentary alike. Thinking inside its span
+ * is left out: it keeps its place in the conversation while the work around
+ * it folds.
+ */
 export function foldedBlocks(items: TurnItem[], fold: WorkFold): Block[] {
   return items.slice(fold.start, fold.end + 1).flatMap((item) =>
     item.type === "block"
-      ? [item.block]
+      ? isThinkingBlock(item.block)
+        ? []
+        : [item.block]
       : // Delegated runs keep their own rows, so they are not part of what
         // the fold summarises.
         item.type === "subagents"

@@ -42,7 +42,7 @@ describe("OMP persisted interjection repair", () => {
     const repaired = backfillOmpInterjections(before, [anchor]);
     expect(repaired[4]).toMatchObject({ id: "omp-interjection-review", role: "system", text: anchor.text, interjection: { customType: "advisor", severity: "concern" } });
     expect(groupTurns(repaired)).toHaveLength(1);
-    expect(foldedIds(repaired)).toEqual(["r2", "t2"]);
+    expect(foldedIds(repaired)).toEqual(["t2"]);
     expect(before.map(block => block.id)).toEqual(["u", "r1", "t1", "a1", "r2", "t2", "a2"]);
   });
 
@@ -144,7 +144,7 @@ describe("OMP persisted interjection repair", () => {
     expect(repaired.filter(block => block.interjection).map(block => block.id)).toEqual([
       "omp-interjection-tool-note", "omp-interjection-review", "omp-interjection-chained-note",
     ]);
-    expect(foldedIds(repaired)).toEqual(["r2", "t2"]);
+    expect(foldedIds(repaired)).toEqual(["t2"]);
     expect(repaired.filter(block => !block.interjection)).toEqual(oldBlocks());
     expect(backfillOmpInterjections(repaired, [earlier, anchor, later])).toBe(repaired);
   });
@@ -472,7 +472,7 @@ describe("persisted session loading", () => {
       throw new Error(command);
     });
     const first = await getSession(record.id);
-    expect(foldedIds(first!.blocks)).toEqual(["r2", "t2"]);
+    expect(foldedIds(first!.blocks)).toEqual(["t2"]);
     const second = await getSession(record.id);
     expect(second!.blocks).toEqual(first!.blocks);
     expect(writes).toBe(1);
@@ -580,6 +580,6 @@ describe("persisted session loading", () => {
       if (command === "omp_session_interjections") return [anchor];
       throw new Error("Database unavailable");
     });
-    expect(foldedIds((await getSession(record.id))!.blocks)).toEqual(["r2", "t2"]);
+    expect(foldedIds((await getSession(record.id))!.blocks)).toEqual(["t2"]);
   });
 });

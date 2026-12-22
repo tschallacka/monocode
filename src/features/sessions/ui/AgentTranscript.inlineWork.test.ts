@@ -1049,7 +1049,7 @@ it.each(["Follow up", "👍"])(
   },
 );
 
-it("does not repeat a thought's first paragraph above it once opened", () => {
+it("shows a thought in full between the steps around it", () => {
   act(() =>
     root.render(
       createElement(MonoActivityTrail, {
@@ -1065,14 +1065,8 @@ it("does not repeat a thought's first paragraph above it once opened", () => {
       }),
     ),
   );
-  const row = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Show thinking: Check the config first."]',
-  )!;
-
-  act(() => row.click());
-
-  expect(row.getAttribute("aria-label")).toBe("Hide thinking");
-  expect(row.textContent).toBe("Thinking");
+  const thought = container.querySelector('[data-thinking="thought"]')!;
+  expect(thought.closest("button, .mono-activity-steps")).toBeNull();
   expect(container.textContent?.split("Check the config first.")).toHaveLength(
     2,
   );

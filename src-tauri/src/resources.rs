@@ -2,8 +2,9 @@ use crate::harness::HarnessHost;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
+use std::sync::Mutex;
 #[cfg(target_os = "macos")]
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use tauri::State;
 
 #[cfg(target_os = "macos")]
@@ -30,6 +31,7 @@ pub struct ResourceUsage {
 #[serde(rename_all = "camelCase")]
 pub struct OwnedProcess {
     pid: u32,
+    parent: u32,
     identity: String,
     session_id: String,
     cwd: String,
@@ -37,6 +39,19 @@ pub struct OwnedProcess {
     cpu_percent: f64,
     memory_bytes: u64,
     agent: bool,
+    #[serde(flatten)]
+    counters: Counters,
+}
+
+/// What the kernel counts for one process, beyond what `ps` reports.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Counters {
+    started_at_ms: Option<u64>,
+    cpu_time_ms: Option<u64>,
+    threads: Option<u32>,
+    disk_read_bytes: Option<u64>,
+    disk_written_bytes: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -73,6 +88,57 @@ pub(crate) fn identity(pid: u32) -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn identity(_pid: u32) -> Option<String> {
     None
+}
+
+#[cfg(target_os = "macos")]
+fn counters(pid: u32) -> Counters {
+    let mut counters = Counters::default();
+    unsafe {
+        let mut info: libc::proc_taskallinfo = std::mem::zeroed();
+        let size = std::mem::size_of_val(&info) as i32;
+        if libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDTASKALLINFO,
+            0,
+            &mut info as *mut _ as *mut _,
+            size,
+        ) == size
+        {
+            let ticks = info.ptinfo.pti_total_user + info.ptinfo.pti_total_system;
+            counters.started_at_ms =
+                Some(info.pbsd.pbi_start_tvsec * 1000 + info.pbsd.pbi_start_tvusec / 1000);
+            counters.cpu_time_ms = mach_ticks_to_ms(ticks);
+            counters.threads = u32::try_from(info.ptinfo.pti_threadnum).ok();
+        }
+        let mut usage: libc::rusage_info_v2 = std::mem::zeroed();
+        if libc::proc_pid_rusage(
+            pid as i32,
+            libc::RUSAGE_INFO_V2,
+            &mut usage as *mut _ as *mut libc::rusage_info_t,
+        ) == 0
+        {
+            counters.disk_read_bytes = Some(usage.ri_diskio_bytesread);
+            counters.disk_written_bytes = Some(usage.ri_diskio_byteswritten);
+        }
+    }
+    counters
+}
+#[cfg(not(target_os = "macos"))]
+fn counters(_pid: u32) -> Counters {
+    Counters::default()
+}
+
+/// The kernel counts CPU time in Mach ticks, which are not nanoseconds on
+/// Apple silicon.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // libc points at the mach2 crate; one call does not need it.
+fn mach_ticks_to_ms(ticks: u64) -> Option<u64> {
+    let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+    if unsafe { libc::mach_timebase_info(&mut base) } != 0 || base.denom == 0 {
+        return None;
+    }
+    let nanos = u128::from(ticks) * u128::from(base.numer) / u128::from(base.denom);
+    u64::try_from(nanos / 1_000_000).ok()
 }
 
 #[tauri::command]
@@ -180,38 +246,88 @@ fn verified_roots(host: &HarnessHost) -> Vec<ProcessRoot> {
         .collect()
 }
 
+/// The user's own `!command` runs, which no harness owns.
+static BASH_ROOTS: Mutex<Vec<ProcessRoot>> = Mutex::new(Vec::new());
+
+/// Lists a `!command` run's processes for as long as it is held.
+pub(crate) struct BashRoot(u32);
+
+impl BashRoot {
+    pub(crate) fn register(id: &str, pid: u32, cwd: Option<&str>) -> Self {
+        BASH_ROOTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(ProcessRoot {
+                session_id: format!("bash:{id}"),
+                pid,
+                identity: identity(pid),
+                cwd: cwd.unwrap_or_default().to_string(),
+            });
+        Self(pid)
+    }
+}
+
+impl Drop for BashRoot {
+    fn drop(&mut self) {
+        BASH_ROOTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|root| root.pid != self.0);
+    }
+}
+
+fn bash_roots() -> Vec<ProcessRoot> {
+    BASH_ROOTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .filter(|root| root.identity.is_some() && identity(root.pid) == root.identity)
+        .cloned()
+        .collect()
+}
+
+/// Every process under a running agent. `bash` adds the user's `!command` runs.
 #[tauri::command]
-pub async fn resource_processes(host: State<'_, HarnessHost>) -> Result<Vec<OwnedProcess>, String> {
-    let roots = verified_roots(&host);
+pub async fn resource_processes(
+    host: State<'_, HarnessHost>,
+    bash: Option<bool>,
+) -> Result<Vec<OwnedProcess>, String> {
+    let mut roots = verified_roots(&host);
+    if bash == Some(true) {
+        roots.extend(bash_roots());
+    }
     if roots.is_empty() {
         return Ok(Vec::new());
     }
-    crate::background_work::read(move || {
-        let processes = process_snapshot()?;
-        let mut owned: Vec<OwnedProcess> = processes
-            .values()
-            .filter_map(|process| {
-                let root = owner(process.pid, &processes, &roots)?;
-                Some(OwnedProcess {
-                    pid: process.pid,
-                    identity: identity(process.pid)?,
-                    session_id: root.session_id.clone(),
-                    cwd: root.cwd.clone(),
-                    command: process.command.clone(),
-                    cpu_percent: process.cpu,
-                    memory_bytes: process.memory,
-                    agent: process.pid == root.pid,
-                })
+    crate::background_work::read(move || owned_processes(&roots)).await?
+}
+
+fn owned_processes(roots: &[ProcessRoot]) -> Result<Vec<OwnedProcess>, String> {
+    let processes = process_snapshot()?;
+    let mut owned: Vec<OwnedProcess> = processes
+        .values()
+        .filter_map(|process| {
+            let root = owner(process.pid, &processes, roots)?;
+            Some(OwnedProcess {
+                pid: process.pid,
+                parent: process.parent,
+                identity: identity(process.pid)?,
+                session_id: root.session_id.clone(),
+                cwd: root.cwd.clone(),
+                command: process.command.clone(),
+                cpu_percent: process.cpu,
+                memory_bytes: process.memory,
+                agent: process.pid == root.pid,
+                counters: counters(process.pid),
             })
-            .collect();
-        owned.sort_by(|a, b| {
-            b.cpu_percent
-                .total_cmp(&a.cpu_percent)
-                .then(b.memory_bytes.cmp(&a.memory_bytes))
-        });
-        Ok(owned)
-    })
-    .await?
+        })
+        .collect();
+    owned.sort_by(|a, b| {
+        b.cpu_percent
+            .total_cmp(&a.cpu_percent)
+            .then(b.memory_bytes.cmp(&a.memory_bytes))
+    });
+    Ok(owned)
 }
 
 fn validate_tool<'a>(
@@ -365,6 +481,69 @@ mod tests {
         assert!(owner(1, &processes, &roots).is_none());
         assert!(validate_tool(10, "10:1:1", &processes, &roots).is_err());
         assert!(validate_tool(12, "stale", &processes, &roots).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cpu_time_matches_what_the_kernel_charged_this_process() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let mut spins = 0u64;
+        while std::time::Instant::now() < deadline {
+            spins = std::hint::black_box(spins + 1);
+        }
+        let measured = counters(std::process::id());
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+        let expected = (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) as f64 * 1000.0
+            + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) as f64 / 1000.0;
+        let actual = measured.cpu_time_ms.unwrap() as f64;
+        // Other tests share this process, so allow for work between the reads.
+        assert!(
+            (actual - expected).abs() < expected * 0.25 + 50.0,
+            "{actual} ms measured, {expected} ms charged"
+        );
+        assert!(measured.threads.unwrap() >= 1);
+        assert!(measured.started_at_ms.unwrap() > 1_600_000_000_000);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bash_mode_run_lists_its_whole_tree_only_when_asked_for() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30;\necho 'never printed'"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let run = BashRoot::register("tree-test", pid, Some("/tmp"));
+        let roots = bash_roots();
+        let root = roots.iter().find(|root| root.pid == pid).unwrap();
+        assert_eq!(root.session_id, "bash:tree-test");
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            rows = owned_processes(std::slice::from_ref(root)).unwrap();
+            if rows.len() > 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let shell = rows.iter().find(|row| row.pid == pid).unwrap();
+        let sleep = rows.iter().find(|row| row.pid != pid).unwrap();
+        // `ps` writes the line break as an octal escape; the UI matches on it.
+        assert!(
+            shell.command.contains("sleep 30;\\012echo"),
+            "{}",
+            shell.command
+        );
+        assert_eq!(sleep.parent, pid);
+        assert_eq!(sleep.command, "sleep 30");
+        drop(run);
+        assert!(bash_roots().iter().all(|root| root.pid != pid));
+        for row in &rows {
+            unsafe {
+                libc::kill(row.pid as i32, libc::SIGKILL);
+            }
+        }
+        child.wait().unwrap();
     }
 
     #[cfg(target_os = "macos")]
