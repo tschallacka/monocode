@@ -60,6 +60,7 @@ import {
   useToolDetail,
 } from "./useToolDetail";
 import { HistoryTurn } from "./HistoryTurn";
+import { useFoldWork } from "../../settings/model/displayPrefs";
 import { streamMeasurement } from "../model/streamingPerformance";
 import { useReplyReflowAnchor } from "./useReplyReflowAnchor";
 import { FilePreview } from "../../files/ui/FilePreview";
@@ -431,6 +432,7 @@ function AgentTranscriptComponent({
   const loadEarlierPending = useRef(false);
   // Turns whose folded work the reader has opened, by turn id.
   const [openWork, setOpenWork] = useState<Record<string, boolean>>({});
+  const foldFinishedWork = useFoldWork();
   const [searchCurrent, setSearchCurrent] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const highlightOwner = useRef(Symbol("transcript-search"));
@@ -1328,14 +1330,18 @@ function AgentTranscriptComponent({
                 ))}
               </div>
             );
-            const fold = inlineWork ? undefined : foldableWork(items);
+            // Work folds under the turn's line only once the turn is done. While
+            // it runs, a finished group closes in place to its own header, so
+            // what the agent did stays where it was and opens with one click.
+            const fold =
+              inlineWork || !settled ? undefined : foldableWork(items);
             const folded = fold ? foldedBlocks(items, fold) : [];
             const summarizedWork = inlineWork
               ? items.flatMap((item) =>
                   item.type === "block" ? [] : item.blocks,
                 )
               : folded;
-            const workOpen = openWork[turnId] ?? false;
+            const workOpen = openWork[turnId] ?? !foldFinishedWork;
             // The fold line is the turn's status line from the first token to
             // the last: the mark, and the clock beside it. It never moves, so a
             // turn settling does not shuffle the layout around the answer.
@@ -3240,6 +3246,14 @@ function WorkFoldLine({
   rail: boolean;
   onToggle: () => void;
 }) {
+  // A finished turn's folded work shows its chevron outright: a line that only
+  // reveals it can open under the cursor reads as if the work were gone.
+  const showChevron = expandable && !live;
+  const iconHide = expandable
+    ? showChevron
+      ? "opacity-0"
+      : "group-hover:opacity-0"
+    : "";
   const icon = (
     <span className="relative flex size-3.5 shrink-0 items-center justify-center">
       {open ? (
@@ -3256,22 +3270,21 @@ function WorkFoldLine({
               name={agentMascot.mascot}
               color={agentMascot.color}
               still
-              className={`size-3.5 shrink-0 ${expandable ? "group-hover:opacity-0" : ""}`}
+              className={`size-3.5 shrink-0 ${iconHide}`}
             />
           ) : harness ? (
             <HarnessIcon
               harness={harness}
-              className={`size-3.5 shrink-0 ${expandable ? "group-hover:opacity-0" : ""}`}
+              className={`size-3.5 shrink-0 ${iconHide}`}
             />
           ) : (
-            <ActivityPhaseIcon
-              kind={kind}
-              className={expandable ? "group-hover:opacity-0" : ""}
-            />
+            <ActivityPhaseIcon kind={kind} className={iconHide} />
           )}
           {expandable ? (
             <ChevronRight
-              className="absolute size-3.5 text-content/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+              className={`absolute size-3.5 text-content/45 transition-opacity duration-200 ${
+                showChevron ? "" : "opacity-0 group-hover:opacity-100"
+              }`}
               strokeWidth={1.75}
             />
           ) : null}
@@ -3843,7 +3856,9 @@ function ActivityPhaseGroup({
 }) {
   const [override, setOverride] = useState<boolean | null>(null);
   const waiting = phase.steps.some(needsApproval);
-  const open = waiting || (override ?? active);
+  // With folding off a group opens like the live one and stays open.
+  const keptOpen = !useFoldWork();
+  const open = waiting || (override ?? (active || keptOpen));
   const [liveScroller, setLiveScroller] = useState<HTMLDivElement | null>(null);
   // A hidden tab stays as it was, open and live, so coming back neither
   // unfolds the group again nor plays in the steps that ran meanwhile. Those
@@ -3877,7 +3892,9 @@ function ActivityPhaseGroup({
   // whole. The auto-open while it runs is a live view, not a reading one, and
   // a one-line note the header already shows in full has nothing to add.
   const headline =
-    override === true && phase.headline && headlineHasMore(phase.headline)
+    (override ?? keptOpen) === true &&
+    phase.headline &&
+    headlineHasMore(phase.headline)
       ? phase.headline
       : undefined;
   const inert = phase.steps.length === 0 && !headlineHasMore(phase.headline);
@@ -4902,6 +4919,12 @@ function ActivityToolRow({
         ? (output.detail?.trim() ?? LOADING_OUTPUT)
         : output.detail?.trim()
       : undefined;
+  // Every step opens to its whole call and the output it has, still running
+  // or done: the row itself shows one line, cut to the pane's width.
+  const fullDetail =
+    !pending && state !== "rejected"
+      ? fullToolDetail(label, output)
+      : undefined;
   const summary = (
     <ToolCallSummary
       label={label}
@@ -4953,6 +4976,32 @@ function ActivityToolRow({
             />
           </button>
         </div>
+      ) : fullDetail ? (
+        <div
+          aria-label={`Tool call: ${label}`}
+          className="group flex min-w-0 items-center gap-1.5 py-1"
+        >
+          {bare ? null : <ActivityToolIcon state={state} live={live} />}
+          <div
+            className="flex min-w-0 flex-1 cursor-pointer"
+            onClick={() => setErrorOpen((value) => !value)}
+          >
+            {summary}
+          </div>
+          <ToolCallStatusIcon state={state} />
+          <button
+            type="button"
+            aria-expanded={errorOpen}
+            aria-label={`${errorOpen ? "Hide" : "Show"} output of ${label}`}
+            onClick={() => setErrorOpen((value) => !value)}
+            className="-m-1 shrink-0 rounded p-1"
+          >
+            <ChevronRight
+              className={`size-3.5 text-content/35 transition-transform ${errorOpen ? "rotate-90" : ""}`}
+              strokeWidth={1.75}
+            />
+          </button>
+        </div>
       ) : (
         <div
           aria-label={`Tool call: ${label}`}
@@ -4967,6 +5016,13 @@ function ActivityToolRow({
       {pending ? (
         <ApprovalControls block={block} onApproval={onApproval} />
       ) : null}
+      {errorOpen && fullDetail ? (
+        <pre
+          className={`min-w-0 whitespace-pre-wrap break-words py-1 font-mono text-[12px] leading-5 text-content/55 ${bare ? "" : "pl-5"}`}
+        >
+          {fullDetail}
+        </pre>
+      ) : null}
       {errorOpen && errorDetail ? (
         <pre
           className={`min-w-0 whitespace-pre-wrap break-words py-1 font-mono text-[12px] leading-5 text-red-400/80 ${bare ? "" : "pl-5"}`}
@@ -4976,6 +5032,16 @@ function ActivityToolRow({
       ) : null}
     </div>
   );
+}
+
+/** The whole call, then its output when there is any beyond the call itself. */
+function fullToolDetail(
+  label: string,
+  output: { detail?: string; omitted: boolean; pending: boolean },
+): string {
+  if (output.pending) return `${label}\n\n${LOADING_OUTPUT}`;
+  const detail = output.detail?.trim();
+  return detail && detail !== label ? `${label}\n\n${detail}` : label;
 }
 
 function MonoCodeMark({ className = "size-4" }: { className?: string }) {
