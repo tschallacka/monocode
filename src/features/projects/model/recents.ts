@@ -1,5 +1,11 @@
 import { pathKey, prettyCwd, slash } from "../../../shared/lib/paths";
 import { REMOTE_PATH_PREFIX } from "../../../shared/lib/remotePaths";
+import { loadSortProjectsByUpdate } from "../../settings/model/displayPrefs";
+import {
+  byLatestUpdate,
+  loadProjectUpdates,
+  type ProjectUpdates,
+} from "./projectUpdates";
 
 const KEY = "monocode.recentProjects";
 const RAIL_ORDER_KEY = "monocode.projectRailOrder";
@@ -352,11 +358,16 @@ export function syncProjectRailOrder(
   return [...next, ...newcomers];
 }
 
+/**
+ * Pinned projects stay where they were put. The others do too, unless
+ * `updatedAt` is given: then the latest update comes first.
+ */
 export function projectRailSections(
   recents: RecentProject[],
   currentCwd: string,
   order: string[],
   pinnedPaths: string[],
+  updatedAt?: ProjectUpdates["updatedAt"],
 ): ProjectRailSections {
   const projects = collectRailProjects(recents, currentCwd);
   const syncedOrder = syncProjectRailOrder(order, projects);
@@ -370,7 +381,10 @@ export function projectRailSections(
     if (pinnedSet.has(key)) pinned.push(item);
     else unpinned.push(item);
   }
-  return { pinned, projects: unpinned };
+  return {
+    pinned,
+    projects: updatedAt ? byLatestUpdate(unpinned, updatedAt) : unpinned,
+  };
 }
 
 /** Recents plus the current folder when it is a project not yet remembered. */
@@ -385,6 +399,7 @@ export function projectRailItems(
     currentCwd,
     order,
     loadPinnedProjects(),
+    loadSortProjectsByUpdate() ? loadProjectUpdates().updatedAt : undefined,
   );
   return [...pinned, ...unpinned];
 }

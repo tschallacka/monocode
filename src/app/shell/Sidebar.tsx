@@ -174,6 +174,7 @@ import {
   loadProjectRailOrder,
   looksLikeProject,
   projectRailItems,
+  syncProjectRailOrder,
   saveProjectRailOrder,
   isRemoteProjectPath,
   sameProjectPath,
@@ -191,7 +192,9 @@ import { FileTree } from "../../features/files/ui/FileTree";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { SessionCardPreview } from "../../features/sessions/ui/SessionCardPreview";
 import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
+import { useProjectUpdates } from "../../features/projects/model/projectUpdates";
 import { ProjectRail } from "./ProjectRail";
+import { UnreadBadge } from "./UnreadBadge";
 import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotificationMenu";
 import { RailAction, RailSearch } from "./RailAction";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
@@ -228,7 +231,10 @@ import {
   type MonoStatus,
 } from "../../features/monos/model/mono";
 import { MonoRailMascot } from "../../features/monos/ui/MonoRailMascot";
-import { useRailMonosPinned } from "../../features/settings/model/displayPrefs";
+import {
+  useRailMonosPinned,
+  useSortProjectsByUpdate,
+} from "../../features/settings/model/displayPrefs";
 import type { PickerMonos } from "../../features/projects/ui/SearchableProjectPicker";
 import { isHabitRun } from "../../features/monos/model/monoHabits";
 import {
@@ -777,8 +783,19 @@ function SidebarComponent({
     busyIdsRef.current = busySessionIds;
     focusedSessionIdRef.current = activeSessionId;
   }
-  const unseenFinishedIds =
-    unseenFinishedIdsProp ?? unseenFinishedLocalRef.current;
+  const projectUpdates = useProjectUpdates();
+  const unread = projectUpdates.unread;
+  const finishedIds = unseenFinishedIdsProp ?? unseenFinishedLocalRef.current;
+  // Which sessions finished unseen is only known since this window opened;
+  // the unread replies are kept, so those read as done after a restart too.
+  const unseenFinishedIds = useMemo(
+    () =>
+      new Set([
+        ...finishedIds,
+        ...Object.keys(unread).filter((id) => !busySessionIds.has(id)),
+      ]),
+    [finishedIds, unread, busySessionIds],
+  );
   // Revisits render straight from cache, so this is only ever true the first
   // time a project is opened.
   const pendingFirstLoad = remoteProject
@@ -1996,6 +2013,7 @@ function SidebarComponent({
         isSelected={selectedSessionIds.has(session.id)}
         busy={listedBusySessionIds.has(session.id)}
         done={unseenFinishedIds.has(session.id)}
+        unread={unread[session.id]?.count}
         linkedUpdate={linkedSessionUpdateIds.has(session.id)}
         needsApproval={listedApprovalSessionIds.has(session.id)}
         dropTarget={isSessionDrop("session", session.id)}
@@ -2196,10 +2214,12 @@ function SidebarComponent({
     : undefined;
   // The inset sidebar's spaces: the projects in the rail's order, the same
   // one Project: Previous / Next steps through.
+  const projectsByUpdate = useSortProjectsByUpdate();
   const spaceProjects = useMemo(
     () =>
       inset ? projectRailItems(recents, cwd).map((item) => item.path) : [],
-    [inset, recents, cwd],
+    // The last two decide the order, which is read from storage.
+    [inset, recents, cwd, projectUpdates, projectsByUpdate],
   );
   const swipeDestination = useRef<{ from: string; to: string } | null>(null);
   const onSwipeProject = useCallback(
@@ -2230,8 +2250,12 @@ function SidebarComponent({
     const unplaced = spaceProjects.some(
       (path) => !stored.some((saved) => sameProjectPath(saved, path)),
     );
-    if (unplaced) saveProjectRailOrder(spaceProjects);
-  }, [inset, spaceProjects]);
+    // Not the shown order, which may follow the latest update.
+    if (unplaced)
+      saveProjectRailOrder(
+        syncProjectRailOrder(stored, collectRailProjects(recents, cwd)),
+      );
+  }, [inset, spaceProjects, recents, cwd]);
   const slideRefs = useRef<(HTMLElement | null)[]>([]);
   const previousSpace = useRef(cwd);
   // The outgoing project's header and list, copied while they are still on
@@ -4847,6 +4871,7 @@ export const SessionCard = memo(function SessionCard({
   isSelected,
   busy,
   done,
+  unread = 0,
   linkedUpdate,
   needsApproval,
   dropTarget,
@@ -4876,6 +4901,8 @@ export const SessionCard = memo(function SessionCard({
   isSelected: boolean;
   busy: boolean;
   done: boolean;
+  /** Replies here not read yet. */
+  unread?: number;
   linkedUpdate: boolean;
   needsApproval: boolean;
   dropTarget?: boolean;
@@ -5389,6 +5416,7 @@ export const SessionCard = memo(function SessionCard({
                   }`}
                 />
                 <span className="flex shrink-0 items-center gap-1">
+                  {unread ? <UnreadBadge count={unread} /> : null}
                   {linkedUpdateDot}
                   {workItemBadge}
                   {modeBadge}
@@ -5487,6 +5515,7 @@ export const SessionCard = memo(function SessionCard({
                   text={title}
                   className="line-clamp-1 text-[13px] font-semibold leading-snug text-content"
                 />
+                {unread ? <UnreadBadge count={unread} /> : null}
                 {headerRow ? null : (
                   <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
                     {linkedUpdateDot}

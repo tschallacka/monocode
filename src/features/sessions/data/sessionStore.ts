@@ -14,6 +14,7 @@ import {
   isRemoteProjectPath,
   normalizeProjectPath,
 } from "../../projects/model/recents";
+import { markSessionRead } from "../../projects/model/projectUpdates";
 import {
   claudeShellCommands,
   ompActiveAssistantTexts,
@@ -835,6 +836,7 @@ export async function deleteSession(
     await enqueueSessionWrite(sessionId, () =>
       invoke<void>("session_delete", { sessionId, imagePaths }),
     );
+    markSessionRead(sessionId);
     monoSavedBlocks.delete(sessionId);
     const tombstone = setTimeout(
       () => deletedSessionIds.delete(sessionId),
@@ -864,6 +866,7 @@ export async function setSessionArchived(
   await enqueueSessionWrite(sessionId, () =>
     invoke<void>("session_set_archived", { sessionId, archived }),
   );
+  if (archived) markSessionRead(sessionId);
 }
 
 export async function setSessionPinned(

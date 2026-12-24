@@ -3,6 +3,7 @@ import {
   AppWindow,
   Archive,
   BellOff,
+  Check,
   FolderOpen,
   FolderTree,
   ImagePlus,
@@ -19,7 +20,12 @@ import {
   type ExternalEditor,
 } from "../../platform/tauri/fs";
 import { IS_MAC, IS_WIN } from "../../platform/tauri/platform";
-import { projectKey, projectName } from "../../shared/lib/paths";
+import { pathKey, projectKey, projectName } from "../../shared/lib/paths";
+import {
+  loadProjectUpdates,
+  markProjectRead,
+  unreadByProject,
+} from "../../features/projects/model/projectUpdates";
 import {
   loadPinnedProjects,
   sameProjectPath,
@@ -334,7 +340,9 @@ export function useProjectMenu({
   const onPick = (action: string) => {
     if (!projectMenu) return;
     const { path, projectKey: key } = projectMenu;
-    if (action === "project-group:new") {
+    if (action === "mark-read") {
+      markProjectRead(path);
+    } else if (action === "project-group:new") {
       createGroup(projectMenu.x, projectMenu.y, path);
     } else if (action === "project-group:none") {
       setProjectGroupAssignment(path, null);
@@ -445,21 +453,28 @@ export function useProjectMenu({
               }
             : undefined
         }
-        extraItems={projectMenuExtraItems(
-          loadPinnedProjects().some((pinned) =>
-            sameProjectPath(pinned, projectMenu.path),
+        extraItems={[
+          ...(unreadByProject(loadProjectUpdates()).has(
+            pathKey(projectMenu.path),
+          )
+            ? [{ id: "mark-read", label: "Mark as read", icon: Check }]
+            : []),
+          ...projectMenuExtraItems(
+            loadPinnedProjects().some((pinned) =>
+              sameProjectPath(pinned, projectMenu.path),
+            ),
+            Boolean(onRemoveProject),
+            Boolean(onOpenNotificationSettings),
+            Boolean(readyNotificationProject),
+            externalEditors,
+            loadProjectGroups(),
+            projectGroupIdForPath(
+              projectMenu.path,
+              loadProjectGroupAssignments(),
+            ),
+            railOptions,
           ),
-          Boolean(onRemoveProject),
-          Boolean(onOpenNotificationSettings),
-          Boolean(readyNotificationProject),
-          externalEditors,
-          loadProjectGroups(),
-          projectGroupIdForPath(
-            projectMenu.path,
-            loadProjectGroupAssignments(),
-          ),
-          railOptions,
-        )}
+        ]}
         footer={
           menuError ? (
             <p role="alert" className="px-2 py-1 text-xs text-red-400">

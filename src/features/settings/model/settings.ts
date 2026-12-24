@@ -360,6 +360,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "sidebar compact icons hidden navigation layout",
   },
   {
+    id: "sort-projects-by-update",
+    section: "appearance",
+    label: "Sort projects by latest update",
+    keywords: "sidebar rail order newest recent activity drag arrange",
+  },
+  {
     id: "show-excluded-files",
     section: "appearance",
     label: "Show excluded files",

@@ -6,6 +6,10 @@ import {
   rebaseProjectChatBackgroundSetting,
 } from "./projectChatBackground";
 import { normalizeProjectPath } from "./recents";
+import {
+  forgetProjectUpdates,
+  rebaseProjectUpdates,
+} from "./projectUpdates";
 import { deleteSession, listSessionsByProject } from "../../sessions/data/sessionStore";
 import {
   clearTabGroupSettings,
@@ -44,6 +48,7 @@ export async function removeProjectData(path: string): Promise<void> {
   removeProjectGroupAssignment(normalized);
   clearProjectProviders(key);
   clearProjectSidebarTab(normalized);
+  forgetProjectUpdates(normalized);
 }
 
 /** Move local project settings after the filesystem resolver finds a rename. */
@@ -56,4 +61,5 @@ export function rebaseProjectData(from: string, to: string): void {
   rebaseSessionFolderSettings(from, to);
   rebaseProjectProviders(oldKey, newKey);
   rebaseProjectSidebarTab(from, to);
+  rebaseProjectUpdates(from, to);
 }

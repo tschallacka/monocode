@@ -17,6 +17,7 @@ import {
 import { acceptQuickLaunch } from "./model/quickLaunchSession";
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach";
+import { useProjectUpdateTracking } from "./hooks/useProjectUpdateTracking";
 import { HarnessEventQueue } from "./model/harnessFlush";
 import { noteStreamApplied } from "../features/sessions/model/streamingPerformance";
 import { updateSessionState } from "./model/sessionState";
@@ -2567,6 +2568,15 @@ function Workspace({
     // The threads are read through their snapshot.
     [monoSessionIds, projectThreadsSnap],
   );
+  useProjectUpdateTracking({
+    sessions,
+    busySessionIds,
+    waitingSessionIds: approvalSessionIds,
+    activeSessionId,
+    shownSessionId: shownMonoSessionId ?? undefined,
+    ownedElsewhereIds: agentOwnedIds,
+    recents,
+  });
   const liveAgentRows = useMemo(
     () =>
       liveAgentsEnabled

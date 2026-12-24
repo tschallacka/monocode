@@ -95,7 +95,18 @@ import {
 } from "../../features/connections/model/connections";
 import { remoteProjectFor } from "../../features/connections/model/remoteProjects";
 import { useProjectMenu } from "./useProjectMenu";
-import { MonoRailSection, type MonoRailProps } from "./MonoRailSection";
+import {
+  MonoRailSection,
+  unreadLabel,
+  type MonoRailProps,
+} from "./MonoRailSection";
+import { UnreadBadge } from "./UnreadBadge";
+import {
+  unreadByProject,
+  useProjectUpdates,
+} from "../../features/projects/model/projectUpdates";
+import { useSortProjectsByUpdate } from "../../features/settings/model/displayPrefs";
+import { useHeldWhilePointing } from "../../shared/hooks/useHeldWhilePointing";
 import {
   CoordinatorRailSection,
   type CoordinatorRailProps,
@@ -267,9 +278,20 @@ export function ProjectRail({
     const status = notificationMuteStatus(notificationPreferences[project.id]);
     for (const path of project.paths) muteStatuses.set(pathKey(path), status);
   }
+  const updates = useProjectUpdates();
+  const byUpdate = useSortProjectsByUpdate();
+  const sortedBy = useHeldWhilePointing(updates.updatedAt);
+  const unread = useMemo(() => unreadByProject(updates), [updates]);
   const sections = useMemo(
-    () => projectRailSections(recents, cwd, railOrder, pinnedPaths),
-    [cwd, pinnedPaths, railOrder, recents],
+    () =>
+      projectRailSections(
+        recents,
+        cwd,
+        railOrder,
+        pinnedPaths,
+        byUpdate ? sortedBy.value : undefined,
+      ),
+    [byUpdate, cwd, pinnedPaths, railOrder, recents, sortedBy.value],
   );
   const groupedProjectSections = useMemo(() => {
     const byGroup = new Map<string, RecentProject[]>(
@@ -465,6 +487,7 @@ export function ProjectRail({
               lockOverscroll(el);
               scrollRef.current = el;
             }}
+            {...sortedBy.handlers}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-none pb-2"
           >
             {monos ? <MonoRailSection {...monos} /> : null}
@@ -479,6 +502,8 @@ export function ProjectRail({
                 busy={busy}
                 statsEnabled={visible}
                 sortable={pinnedSortable}
+                reorderable
+                unread={unread}
                 pinned
                 searchActive={otherViewActive}
                 onSelect={onSelectProject}
@@ -516,6 +541,8 @@ export function ProjectRail({
                       onContextMenu={onProjectContextMenu}
                       onOpenMenu={projectMenu.open}
                       onReorder={onReorderProjects}
+                      reorderable={!byUpdate}
+                      unread={unread}
                       onToggleCollapsed={() => {
                         // Flip what the rail shows, not what storage holds: a
                         // failed or stale write must never leave the click inert.
@@ -558,6 +585,8 @@ export function ProjectRail({
               busy={busy}
               statsEnabled={visible}
               sortable={projectSortable}
+              reorderable={!byUpdate}
+              unread={unread}
               pinned={false}
               searchActive={otherViewActive}
               onSelect={onSelectProject}
@@ -642,6 +671,8 @@ function ProjectSection({
   busy,
   statsEnabled,
   sortable,
+  reorderable,
+  unread,
   pinned,
   searchActive,
   onSelect,
@@ -663,6 +694,8 @@ function ProjectSection({
   busy: Set<string>;
   statsEnabled: boolean;
   sortable: SortableHandle;
+  reorderable: boolean;
+  unread: ReadonlyMap<string, number>;
   pinned: boolean;
   searchActive: boolean;
   onSelect: (path: string) => void;
@@ -694,6 +727,8 @@ function ProjectSection({
             statsEnabled={statsEnabled}
             pinned={pinned}
             sortable={sortable}
+            reorderable={reorderable}
+            unread={unread.get(pathKey(item.path)) ?? 0}
             onSelect={onSelect}
             onTogglePin={onTogglePin}
             onContextMenu={onContextMenu}
@@ -749,6 +784,8 @@ function ProjectGroupSection({
   group,
   groupSortable,
   items,
+  reorderable,
+  unread,
   muteStatuses,
   cwd,
   busy,
@@ -770,6 +807,8 @@ function ProjectGroupSection({
   group: ProjectGroup;
   groupSortable: SortableHandle;
   items: RecentProject[];
+  reorderable: boolean;
+  unread: ReadonlyMap<string, number>;
   muteStatuses: ReadonlyMap<string, string | null>;
   cwd: string;
   busy: Set<string>;
@@ -795,6 +834,13 @@ function ProjectGroupSection({
   );
   const countLabel = `${items.length} ${items.length === 1 ? "project" : "projects"}`;
   const expanded = !group.collapsed;
+  // Open, each project shows its own.
+  const hiddenUnread = expanded
+    ? 0
+    : items.reduce(
+        (sum, item) => sum + (unread.get(pathKey(item.path)) ?? 0),
+        0,
+      );
   const openMenu = (target: HTMLElement, x?: number, y?: number) => {
     const rect = target.getBoundingClientRect();
     onOpenGroupMenu(x ?? rect.left, y ?? rect.bottom);
@@ -811,7 +857,9 @@ function ProjectGroupSection({
       aria-label={group.name}
     >
       <div
-        className="project-reorder-item group relative flex h-8 touch-none items-stretch rounded-md px-2 opacity-65 cursor-default"
+        className={`project-reorder-item group relative flex h-8 touch-none items-stretch rounded-md px-2 cursor-default ${
+          hiddenUnread ? "" : "opacity-65"
+        }`}
         onPointerDown={(event) =>
           groupSortable.onItemPointerDown(group.id, event)
         }
@@ -826,7 +874,13 @@ function ProjectGroupSection({
         <button
           type="button"
           aria-expanded={!group.collapsed}
-          aria-label={`${group.name}, ${countLabel}`}
+          aria-label={[
+            group.name,
+            countLabel,
+            hiddenUnread ? unreadLabel(hiddenUnread) : "",
+          ]
+            .filter(Boolean)
+            .join(", ")}
           title={`${group.name} · ${countLabel}`}
           onClick={() => {
             if (groupSortable.consumeClick()) return;
@@ -863,6 +917,12 @@ function ProjectGroupSection({
             )}
           </div>
           <span className={nameClassName}>{group.name}</span>
+          {hiddenUnread ? (
+            <UnreadBadge
+              count={hiddenUnread}
+              className="group-hover:hidden group-has-[button:focus-visible]:hidden"
+            />
+          ) : null}
         </button>
         <button
           type="button"
@@ -892,6 +952,8 @@ function ProjectGroupSection({
               statsEnabled={statsEnabled}
               pinned={false}
               sortable={sortable}
+              reorderable={reorderable}
+              unread={unread.get(pathKey(item.path)) ?? 0}
               onSelect={onSelect}
               onTogglePin={onTogglePin}
               onContextMenu={onContextMenu}
@@ -920,6 +982,8 @@ function ProjectCard({
   statsEnabled,
   pinned,
   sortable,
+  reorderable,
+  unread,
   onSelect,
   onTogglePin,
   onContextMenu,
@@ -937,6 +1001,10 @@ function ProjectCard({
   statsEnabled: boolean;
   pinned: boolean;
   sortable: SortableHandle;
+  /** Off while the list sorts itself: a dragged row would not stay put. */
+  reorderable: boolean;
+  /** Replies in this project not read yet. */
+  unread: number;
   onSelect: (path: string) => void;
   onTogglePin: (path: string) => void;
   onContextMenu: (path: string, event: MouseEvent<HTMLElement>) => void;
@@ -981,11 +1049,13 @@ function ProjectCard({
     name,
     stats,
     busy,
+    unread,
   );
   const cardAriaLabel = projectCardAriaLabel(
     machine ? `${name} on ${machine.name}` : name,
     stats,
     busy,
+    unread,
   );
   const labelClassName = machine
     ? "min-w-0 max-w-[75%] shrink-0 truncate text-sm font-medium leading-tight"
@@ -996,10 +1066,14 @@ function ProjectCard({
       ref={(el) => sortable.setItemRef(item.path, el)}
       data-selected={selected || undefined}
       className={`reorder-item project-reorder-item group relative flex touch-none items-stretch rounded-md px-2 h-8 ${
-        selected ? "bg-selection-strong text-content" : "opacity-65"
+        selected
+          ? "bg-selection-strong text-content"
+          : unread
+            ? ""
+            : "opacity-65"
       } cursor-default`}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || !reorderable) return;
         if ((event.target as HTMLElement | null)?.closest("[data-no-drag]")) {
           return;
         }
@@ -1062,6 +1136,12 @@ function ProjectCard({
           <span className="min-w-0 flex-1 truncate text-[11px] leading-tight text-content/45">
             {machine.name}
           </span>
+        ) : null}
+        {unread ? (
+          <UnreadBadge
+            count={unread}
+            className="group-hover:hidden group-has-[button:focus-visible]:hidden"
+          />
         ) : null}
         {hasChanges ? (
           <span className="project-card-stats shrink-0 group-hover:hidden group-has-[button:focus-visible]:hidden">
@@ -1187,9 +1267,11 @@ function projectCardTitle(
   name: string,
   stats: GitDiffStats | null,
   busy: boolean,
+  unread: number,
 ): string {
   const parts = [name, path];
   if (busy) parts.push("Working");
+  if (unread) parts.push(unreadLabel(unread));
   const files = stats?.files ?? 0;
   const additions = stats?.additions ?? 0;
   const deletions = stats?.deletions ?? 0;
@@ -1211,9 +1293,11 @@ function projectCardAriaLabel(
   name: string,
   stats: GitDiffStats | null,
   busy: boolean,
+  unread: number,
 ): string {
   const parts = [name];
   if (busy) parts.push("working");
+  if (unread) parts.push(unreadLabel(unread));
   const files = stats?.files ?? 0;
   const additions = stats?.additions ?? 0;
   const deletions = stats?.deletions ?? 0;
