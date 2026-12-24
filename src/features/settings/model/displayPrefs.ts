@@ -95,6 +95,17 @@ export const loadFoldWork = foldWork.load;
 export const saveFoldWork = foldWork.save;
 export const useFoldWork = foldWork.useFlag;
 
+export const SORT_PROJECTS_BY_UPDATE_DEFAULT = true;
+const sortProjectsByUpdate = flagStore(
+  "monocode.sortProjectsByUpdate",
+  SORT_PROJECTS_BY_UPDATE_DEFAULT,
+  "monocode:sortprojectsbyupdatechange",
+);
+/** Projects list by their latest update instead of where they were dragged. */
+export const loadSortProjectsByUpdate = sortProjectsByUpdate.load;
+export const saveSortProjectsByUpdate = sortProjectsByUpdate.save;
+export const useSortProjectsByUpdate = sortProjectsByUpdate.useFlag;
+
 const newLayoutPromptDismissed = flagStore(
   "monocode.newLayoutPromptDismissed",
   false,

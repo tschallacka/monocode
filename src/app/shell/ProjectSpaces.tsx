@@ -7,6 +7,8 @@ import {
   sameProjectPath,
   type RecentProject,
 } from "../../features/projects/model/recents";
+import { useProjectUpdates } from "../../features/projects/model/projectUpdates";
+import { useSortProjectsByUpdate } from "../../features/settings/model/displayPrefs";
 import { resolveTabGroupLabel } from "../../features/workspace/model/tabGroups";
 import { projectKey, projectName } from "../../shared/lib/paths";
 import { Plus, Settings } from "../../shared/ui/icons";
@@ -22,9 +24,12 @@ const SLIDE_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
  * through, so the dots and the shortcut agree on what is next.
  */
 export function useProjectSpaces(recents: RecentProject[], cwd: string) {
+  const updates = useProjectUpdates();
+  const byUpdate = useSortProjectsByUpdate();
   return useMemo(
     () => projectRailItems(recents, cwd).map((project) => project.path),
-    [recents, cwd],
+    // Both decide the order, which is read from storage.
+    [recents, cwd, updates, byUpdate],
   );
 }
 

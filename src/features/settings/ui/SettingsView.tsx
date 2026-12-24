@@ -304,6 +304,9 @@ import {
   saveNewLayoutPromptDismissed,
   saveRailMonosPinned,
   saveShowRemainingUsage,
+  saveSortProjectsByUpdate,
+  SORT_PROJECTS_BY_UPDATE_DEFAULT,
+  useSortProjectsByUpdate,
   useComposerAutocorrect,
   useMaskEmails,
   useRailMonosPinned,
@@ -2253,6 +2256,7 @@ function useAppearanceSettings(
     if (chatBackgroundPath) void onClearChatBackground();
     onUiScale(Math.round(UI_SCALE_DEFAULT * 100));
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT);
+    saveSortProjectsByUpdate(SORT_PROJECTS_BY_UPDATE_DEFAULT);
   }, [
     chatBackgroundPath,
     onBlur,
@@ -2327,6 +2331,7 @@ function useAppearanceSettings(
 }
 
 function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
+  const sortProjectsByUpdate = useSortProjectsByUpdate();
   const percent = Math.round(appearance.opacity * 100);
   const glassDisabled = useColorScheme() === "light";
   // The inset workspace takes its colours from the workspace theme and has a
@@ -2586,6 +2591,17 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
               { value: "hidden", label: "Hidden" },
             ]}
             onChange={appearance.onCollapsedProjectRailMode}
+          />
+        </Row>
+        <Row
+          id="sort-projects-by-update"
+          label="Sort projects by latest update"
+          description="Move a project to the top when an agent replies or asks something there. Pinned projects keep their place. Turn this off to arrange projects by dragging."
+        >
+          <Toggle
+            label="Sort projects by latest update"
+            on={sortProjectsByUpdate}
+            onChange={saveSortProjectsByUpdate}
           />
         </Row>
         <Row

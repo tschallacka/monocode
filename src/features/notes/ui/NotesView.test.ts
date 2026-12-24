@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invalidateNotes, loadNotes, NOTES_CHANGED_EVENT, type Note, type NoteUpsert } from "../notes";
 import { NotesView } from "./NotesView";
+import { saveSortProjectsByUpdate } from "../../settings/model/displayPrefs";
 import { savePinnedProjects, saveProjectRailOrder } from "../../projects/model/recents";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -262,6 +263,7 @@ it("uses the searchable rail project picker when moving a note", async () => {
     "/work/Active",
   ]);
   savePinnedProjects(["/work/Seventh"]);
+  saveSortProjectsByUpdate(false);
   await render(projects, "/work/Active");
   await act(async () => projectButton()!.click());
   const menu = document.querySelector('[aria-label="Project picker"]')!;
