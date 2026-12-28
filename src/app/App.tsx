@@ -340,6 +340,12 @@ import {
   confirmCloseTerminals,
 } from "../features/terminal/model/terminalClose";
 import {
+  agentTerminals,
+  terminalsNote,
+} from "../features/terminal/model/agentTerminals";
+import { readTerminalOutput } from "../features/terminal/model/terminalOutput";
+import { loadAgentTerminalAccess } from "../features/settings/model/displayPrefs";
+import {
   listRunningTerminals,
   newTerminalCwd,
   terminalTabLabel,
@@ -3783,6 +3789,23 @@ function Workspace({
       );
     },
     [],
+  );
+
+  /** Open terminals of a project, and of the worktree the session works in. */
+  const openAgentTerminals = useCallback(
+    (session: Session, cwd: string) =>
+      agentTerminals(
+        projectTerminalsRef.current,
+        tabsRef.current,
+        (tab) => [
+          workspaceTabCwd(tab, sessionsRef.current),
+          tabWorkspace(tab, sessionsRef.current),
+        ],
+        sameProjectPath(session.cwd, cwd)
+          ? [cwd, sessionWorkCwd(session)]
+          : [cwd],
+      ),
+    [tabWorkspace],
   );
 
   const onToggleRunningTerminal = useCallback(
@@ -8908,6 +8931,7 @@ function Workspace({
               operatorAccess ||
               orchestrator.run(sessionId)?.status === "active",
             appAccess: operatorAccess,
+            terminalAccess: loadAgentTerminalAccess(),
             ...(historyDir ? { readableDirs: [historyDir] } : {}),
             onEvent: routeTurnEvent,
           });
@@ -9064,6 +9088,23 @@ function Workspace({
             );
           } else if (!mono && !rawCommand && loadSessionSteps()) {
             appContext.push(sessionStepRules());
+          }
+          // Codex blocks the CLI's local connection outside /operator threads,
+          // and a run's lead and workers have no app access.
+          if (
+            !mono &&
+            !rawCommand &&
+            loadAgentTerminalAccess() &&
+            (current.harness !== "codex" || operatorAccess) &&
+            !current.inboxAsk &&
+            !current.orchestrationLeadId &&
+            !orchestrator.run(sessionId)
+          ) {
+            const terminals = openAgentTerminals(current, current.cwd);
+            if (terminals.length) {
+              const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
+              appContext.push(terminalsNote(terminals, cli));
+            }
           }
           if (operatorCommand.matched || handAgent) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
@@ -12469,6 +12510,13 @@ function Workspace({
             worktrees: (cwd) => listWorktrees(cwd),
             createWorktree: (cwd, branch, base, existing) =>
               createWorktree(cwd, branch, base, existing),
+            terminals: (cwd) => {
+              // Turned off during the turn that was allowed to read them.
+              if (!loadAgentTerminalAccess())
+                throw new Error("The user turned off reading terminals");
+              return openAgentTerminals(source, cwd);
+            },
+            readTerminal: readTerminalOutput,
             notes: () => invoke("notes_list"),
             note: (id) => invoke("notes_get", { id }),
             saveNote: async (note) => {

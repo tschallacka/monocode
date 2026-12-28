@@ -424,6 +424,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "tasks todo plan progress checklist steps bar",
   },
   {
+    id: "agent-terminal-access",
+    section: "chat",
+    label: "Let agents read terminals",
+    keywords: "terminal output shell console read access privacy claude",
+  },
+  {
     id: "paced-reveal",
     section: "chat",
     label: "Smooth text reveal",
