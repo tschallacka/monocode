@@ -13,6 +13,10 @@ Type `/operator` at the start of a composer message to enable MonoCode access in
 - When a Mono successfully stops, archives or deletes a session it is monitoring, its pending completion report for that session is dismissed, including any queued report. The Mono confirms the action in its current reply. Reports for other sessions and other Monos are kept. Rejected launches or follow-ups return a CLI error without a later completion report.
 - `notes.list` returns titles and short previews; `notes.read` returns one full note by ID.
 
+## Browser pages
+
+While a chat is open in the [browser extension](browser-extension.md), its agent can use the `browser.*` actions on the tabs shared with it. These need no `/operator`. The agent sees the exact fields with `app browser --help`.
+
 ## Orchestration workers
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.

@@ -669,6 +669,11 @@ import {
   threadRules,
   threadsBrief,
 } from "../features/coordinator/model/coordinator";
+import {
+  browserNote,
+  browserTabsFor,
+} from "../features/browser/model/browserLinks";
+import { useBrowserLink } from "./hooks/useBrowserLink";
 import { useFloatingMono } from "./hooks/useFloatingMono";
 import {
   dropRelays,
@@ -8800,6 +8805,15 @@ function Workspace({
           } else if (!mono && !rawCommand && loadSessionSteps()) {
             appContext.push(sessionStepRules());
           }
+          // An orchestrated agent has no use of the browser; see control.rs.
+          const browserTabs =
+            rawCommand || orchestrator.forSession(sessionId)
+              ? undefined
+              : browserTabsFor(sessionId);
+          if (browserTabs) {
+            const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
+            appContext.push(browserNote(browserTabs, cli));
+          }
           if (operatorCommand.matched || handAgent) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             appContext.push(
@@ -13973,6 +13987,18 @@ function Workspace({
     () => openSettings("worktrees"),
     [openSettings],
   );
+
+  useBrowserLink(sessions, {
+    open: ensureOpenSession,
+    listed: (id) => !isMonoSession(id) && !isHabitRun(id),
+    submit: onSubmit,
+    stop: onStop,
+    approval: onApproval,
+    question: onQuestionReply,
+    questionInteraction: onQuestionInteraction,
+    resume: onUsageLimitResume,
+    reveal: onOpenApprovalSession,
+  });
 
   useFloatingMono(sessions, monosSnap, monosEnabled, {
     open: (monoId) =>
