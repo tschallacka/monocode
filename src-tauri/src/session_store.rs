@@ -310,6 +310,29 @@ fn rebase_project(conn: &Connection, from_cwd: &str, to_cwd: &str) -> rusqlite::
     Ok(())
 }
 
+/// Enough to pick a chat from, without the per-project Git lookups.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentSession {
+    pub id: String,
+    pub cwd: String,
+    pub harness: String,
+    pub model: String,
+    pub title: String,
+    pub updated_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn session_list_recent(
+    store: State<'_, SessionStore>,
+    limit: u32,
+) -> Result<Vec<RecentSession>, String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    list_recent(&conn, limit.min(500)).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 pub fn session_list_linked(store: State<'_, SessionStore>) -> Result<Vec<SessionSummary>, String> {
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
@@ -1838,6 +1861,32 @@ fn has_draft_block(blocks: &Value) -> bool {
     })
 }
 
+/// The chats of every project, last active first. What a sidebar leaves out
+/// (archived, hidden, inbox questions, orchestration workers) is left out.
+fn list_recent(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<RecentSession>> {
+    let mut statement = conn.prepare(
+        "SELECT id, cwd, harness, model, title, updated_at, branch
+         FROM sessions
+         WHERE has_user_message = 1 AND archived = 0 AND sidebar_hidden = 0
+           AND id NOT IN (SELECT id FROM sessions WHERE inbox_ask IS NOT NULL)
+           AND id NOT IN (SELECT session_id FROM orchestration_workers)
+         ORDER BY updated_at DESC, id ASC
+         LIMIT ?1",
+    )?;
+    let rows = statement.query_map([limit], |row| {
+        Ok(RecentSession {
+            id: row.get(0)?,
+            cwd: row.get(1)?,
+            harness: row.get(2)?,
+            model: row.get(3)?,
+            title: row.get(4)?,
+            updated_at: row.get(5)?,
+            branch: nonempty(row.get(6)?),
+        })
+    })?;
+    rows.collect()
+}
+
 fn nonempty(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.is_empty())
 }
@@ -2845,6 +2894,43 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, "s2");
         assert_eq!(listed[1].id, "s1");
+    }
+
+    #[test]
+    fn list_recent_spans_projects_and_leaves_out_what_the_sidebar_hides() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.conn.lock().unwrap();
+        for (id, cwd) in [
+            ("old", "/tmp/a"),
+            ("archived", "/tmp/a"),
+            ("hidden", "/tmp/b"),
+            ("new", "/tmp/b"),
+        ] {
+            upsert_session(&conn, &sample(id, cwd, id)).unwrap();
+        }
+        for (id, at) in [("old", 1), ("new", 4)] {
+            conn.execute(
+                "UPDATE sessions SET updated_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .unwrap();
+        }
+        conn.execute("UPDATE sessions SET archived = 1 WHERE id = 'archived'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE sessions SET sidebar_hidden = 1 WHERE id = 'hidden'",
+            [],
+        )
+        .unwrap();
+        let ids = |limit| -> Vec<String> {
+            list_recent(&conn, limit)
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect()
+        };
+        assert_eq!(ids(10), ["new", "old"]);
+        assert_eq!(ids(1), ["new"]);
     }
 
     #[test]

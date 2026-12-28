@@ -196,6 +196,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "ssh remote connect host server environment",
   },
   {
+    id: "browser-extension",
+    section: "connections",
+    label: "Browser extension",
+    keywords:
+      "chrome edge brave chromium side panel web page tab right click element selection",
+  },
+  {
     id: "mcp-servers",
     section: "mcp",
     label: "MCP servers",

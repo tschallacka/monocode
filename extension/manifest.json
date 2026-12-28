@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "MonoCode",
+  "version": "0.0.0",
+  "description": "Continue your MonoCode chats next to the page you are on.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA00zMiC5GoUc33dpuI5ZeoMEuw/xRe82DHowphBrPmVbkNkAcH1buJqaji0HPLTu1yNhQDoQODpRVtImNs/TxM4Z1pQFRA0OlPS5w3LZrQRVbcTaLiQNkrxre3vv9rAbYK1jIrNA9RiKQ3asbawyVDc69/0piMGTkGF0yoat69NKhYVNW7K4HIqd9ql8Fl03tPlnnSDYjm6mgLXJfPqL64KAdN8/k28S+STGPy8sdpvtee+LSpLlPAL+DnvnJSyCqyhfCFTLQK9RtMMWe0PpcUczrqtdPRxK84JSMh2enHqzCc+eLRyeDj5Hb1L6SFuOCddFTKTN1pVZzwI2QjQNltwIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "contextMenus",
+    "debugger",
+    "nativeMessaging",
+    "scripting",
+    "sidePanel",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "side_panel": { "default_path": "browser-panel.html" },
+  "action": {
+    "default_title": "Open MonoCode",
+    "default_icon": {
+      "16": "icons/32.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "32": "icons/32.png",
+    "128": "icons/128.png"
+  }
+}

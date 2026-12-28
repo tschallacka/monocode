@@ -22,6 +22,10 @@ Agents can read the terminals you have open in their project, in the terminal pa
 
 Agents cannot type in a terminal, and see only terminals of their own project in the same window. What an agent reads goes to its provider, like the rest of the conversation. Turn this off with **Settings → Chat → Let agents read terminals**. Codex threads need `/operator` as well, because the Codex sandbox otherwise blocks the CLI's local connection.
 
+## Browser pages
+
+While a chat is open in the [browser extension](browser-extension.md), its agent can use the `browser.*` actions on the tabs shared with it. These need no `/operator`. The agent sees the exact fields with `app browser --help`.
+
 ## Orchestration workers
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.

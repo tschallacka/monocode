@@ -6,6 +6,9 @@ mod artifacts;
 mod automations;
 mod azure_devops;
 mod background_work;
+pub mod browser_host;
+mod browser_link;
+mod browser_setup;
 mod chat_background;
 mod checkpoint;
 mod claude_code_sessions;
@@ -289,6 +292,10 @@ pub fn run() {
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
             control::init(app.handle())?;
+            // The app works without a browser; a failure here only costs the link.
+            if let Err(error) = browser_link::init(app.handle()) {
+                eprintln!("monocode: browser link: {error}");
+            }
             reminders::init(app.handle());
             checkpoint::init(app.handle())?;
             menu::install(app.handle())?;
@@ -336,6 +343,12 @@ pub fn run() {
             control::control_authorize_turn,
             control::control_turn_finished,
             control::app_cli_path,
+            browser_link::browser_link_state,
+            browser_link::browser_link_hosted,
+            browser_link::browser_link_reply,
+            browser_link::browser_link_publish,
+            browser_setup::browser_extension_status,
+            browser_setup::browser_extension_install,
             default_cwd,
             home_dir,
             notifications::notification_permission,
@@ -540,6 +553,7 @@ pub fn run() {
             pty::pty_kill_all,
             session_store::session_upsert,
             session_store::session_list_by_project,
+            session_store::session_list_recent,
             session_store::session_rebase_project,
             session_store::session_list_linked,
             session_store::session_search,
@@ -702,6 +716,7 @@ pub fn run() {
                 .iter()
                 .any(|window| window.label() != label);
             control::window_closed(handle, &label);
+            browser_link::window_closed(handle, &label);
             #[cfg(target_os = "macos")]
             mono_chat::window_closed(handle, &label);
             if !other_window {

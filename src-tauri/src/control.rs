@@ -199,6 +199,27 @@ fn request_grant(
     Ok(grant)
 }
 
+/// The chat behind a browser call. Linking a chat in the browser's side panel
+/// is the user's permission, so /operator is not needed; that check is in
+/// `browser_link`. Orchestrated agents have nobody watching the browser.
+fn browser_session(host: &Inner, token: &str) -> Result<String, String> {
+    let grant = host
+        .app_grants
+        .values()
+        .find(|grant| grant.token == token)
+        .ok_or("Connection revoked or unauthorized")?;
+    if host.grants.contains_key(&grant.session)
+        || host.workers.contains_key(&grant.session)
+        || !host
+            .active
+            .get(&grant.session)
+            .is_some_and(|turn| turn.window == grant.window)
+    {
+        return Err("The browser can only be used during a turn of an ordinary chat.".into());
+    }
+    Ok(grant.session.clone())
+}
+
 pub fn init(app: &AppHandle) -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let endpoint = listener
@@ -253,6 +274,21 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
             || request.request_id.len() > 128
         {
             return Err("Invalid input or request ID".into());
+        }
+        if request.namespace == "app" && request.action.starts_with("browser.") {
+            let session = {
+                let host = inner.lock().map_err(|_| "Control service unavailable")?;
+                browser_session(&host, &request.token)
+            };
+            // A click or a keystroke must not be repeated under a retry hint.
+            return Ok(
+                match session.and_then(|session| {
+                    crate::browser_link::command(app, &session, &request.action, &request.input)
+                }) {
+                    Ok(result) => json!({"ok": true, "result": result}),
+                    Err(error) => json!({"ok": false, "error": error, "retryable": false}),
+                },
+            );
         }
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = mpsc::channel();
@@ -684,6 +720,26 @@ mod tests {
         assert!(request_grant(&inner, "app", "app-token").is_err());
         inner.active.remove("ordinary");
         assert!(request_grant(&inner, "app", "app-token").is_err());
+    }
+    #[test]
+    fn browser_calls_need_a_running_turn_but_no_operator_access() {
+        let mut inner = Inner::default();
+        assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
+        let token = inner.app_grants["ordinary"].token.clone();
+        assert!(browser_session(&inner, &token).is_err());
+        inner.active.insert(
+            "ordinary".into(),
+            ActiveTurn {
+                window: "main".into(),
+                cwd: "/repo".into(),
+                app_allowed: false,
+                terminals_allowed: false,
+            },
+        );
+        assert_eq!(browser_session(&inner, &token).unwrap(), "ordinary");
+        assert!(browser_session(&inner, "guess").is_err());
+        inner.workers.insert("ordinary".into(), "lead".into());
+        assert!(browser_session(&inner, &token).is_err());
     }
     #[test]
     fn app_token_survives_normal_turns_but_only_works_when_opted_in() {
