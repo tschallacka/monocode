@@ -183,6 +183,8 @@ export type HarnessSessionInput = {
   controlsAgents?: boolean;
   /** Grants this normal turn access to MonoCode's scoped app CLI. */
   appAccess?: boolean;
+  /** Lets this turn read the project's open terminals through that CLI. */
+  terminalAccess?: boolean;
   onEvent: (event: HarnessEvent) => void;
 };
 

@@ -266,7 +266,9 @@ import {
 import { ProviderAccountSubtitle } from "../../providers/ui/ProviderAccountSubtitle";
 import {
   saveComposerAutocorrect,
+  saveAgentTerminalAccess,
   savePacedReveal,
+  useAgentTerminalAccess,
   usePacedReveal,
   saveMaskEmails,
   saveNewLayoutPromptDismissed,
@@ -1057,6 +1059,7 @@ function GeneralPage({
 
 function ChatPage() {
   const pacedReveal = usePacedReveal();
+  const agentTerminalAccess = useAgentTerminalAccess();
   const [transcriptLayout, setTranscriptLayout] =
     useState<TranscriptLayout>(loadTranscriptLayout);
   const [transcriptAnchor, setTranscriptAnchor] =
@@ -1170,6 +1173,17 @@ function ChatPage() {
             label="Step list in sessions"
             on={sessionSteps}
             onChange={onSessionSteps}
+          />
+        </Row>
+        <Row
+          id="agent-terminal-access"
+          label="Let agents read terminals"
+          description="Agents can read what the terminals open in their project show, and are told which are open. They cannot type in them. What an agent reads goes to its provider, like the rest of the conversation."
+        >
+          <Toggle
+            label="Let agents read terminals"
+            on={agentTerminalAccess}
+            onChange={saveAgentTerminalAccess}
           />
         </Row>
         <Row

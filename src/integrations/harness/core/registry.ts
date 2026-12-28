@@ -285,6 +285,7 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
         sessionId: input.sessionId,
         cwd: input.cwd,
         appAccess: input.appAccess === true,
+        terminalAccess: input.terminalAccess === true,
       });
     activeTurnSessions.add(input.sessionId);
     try {

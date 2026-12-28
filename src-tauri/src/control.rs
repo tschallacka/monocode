@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 const APP_TURN_INACTIVE: &str = "MonoCode app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
+const TERMINALS_OFF: &str = "Reading terminals is not available in this turn. The user can turn on \"Let agents read terminals\" in MonoCode's Settings > Chat; it applies from their next message. Retrying this request now will not enable it.";
 
 #[derive(Clone)]
 struct Grant {
@@ -29,6 +30,8 @@ struct ActiveTurn {
     window: String,
     cwd: String,
     app_allowed: bool,
+    /// Reading terminals is a setting of its own, apart from /operator.
+    terminals_allowed: bool,
 }
 #[derive(Default)]
 struct Inner {
@@ -158,7 +161,12 @@ struct Event {
     input: Value,
 }
 
-fn request_grant(host: &Inner, namespace: &str, token: &str) -> Result<Grant, String> {
+fn request_grant(
+    host: &Inner,
+    namespace: &str,
+    token: &str,
+    action: &str,
+) -> Result<Grant, String> {
     let grant = match namespace {
         "control" => host.grants.values().find(|grant| grant.token == token),
         "app" => host.app_grants.values().find(|grant| grant.token == token),
@@ -166,15 +174,27 @@ fn request_grant(host: &Inner, namespace: &str, token: &str) -> Result<Grant, St
     }
     .cloned()
     .ok_or("Connection revoked or unauthorized")?;
-    if namespace == "app"
-        && (host.grants.contains_key(&grant.session)
-            || host.workers.contains_key(&grant.session)
-            || !host
-                .active
-                .get(&grant.session)
-                .is_some_and(|turn| turn.window == grant.window && turn.app_allowed))
-    {
-        return Err(APP_TURN_INACTIVE.into());
+    if namespace == "app" {
+        let terminals = action.starts_with("terminals.");
+        let orchestrated =
+            host.grants.contains_key(&grant.session) || host.workers.contains_key(&grant.session);
+        let allowed = !orchestrated
+            && host.active.get(&grant.session).is_some_and(|turn| {
+                turn.window == grant.window
+                    && if terminals {
+                        turn.terminals_allowed
+                    } else {
+                        turn.app_allowed
+                    }
+            });
+        if !allowed {
+            return Err(if terminals {
+                TERMINALS_OFF
+            } else {
+                APP_TURN_INACTIVE
+            }
+            .into());
+        }
     }
     Ok(grant)
 }
@@ -238,7 +258,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         let (tx, rx) = mpsc::channel();
         let grant = {
             let mut host = inner.lock().map_err(|_| "Control service unavailable")?;
-            let grant = request_grant(&host, &request.namespace, &request.token)?;
+            let grant = request_grant(&host, &request.namespace, &request.token, &request.action)?;
             if host.pending.len() >= 24 {
                 return Err("Too many pending control requests".into());
             }
@@ -272,7 +292,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         result
     })();
     let response = result.unwrap_or_else(|error| {
-        if error == APP_TURN_INACTIVE {
+        if error == APP_TURN_INACTIVE || error == TERMINALS_OFF {
             json!({"ok": false, "error": error, "retryable": false})
         } else {
             json!({"ok": false, "error": error})
@@ -409,6 +429,7 @@ pub fn control_authorize_turn(
     session_id: String,
     cwd: String,
     app_access: bool,
+    terminal_access: Option<bool>,
 ) -> Result<(), String> {
     let workdir = crate::fs::expand_home(&cwd);
     let cwd = std::fs::canonicalize(&workdir)
@@ -431,12 +452,14 @@ pub fn control_authorize_turn(
     }
     let eligible = inner.prepare_app_grant(&session_id, window.label(), &cwd);
     let app_allowed = app_access && eligible;
+    let terminals_allowed = terminal_access.unwrap_or(false) && eligible;
     inner.active.insert(
         session_id,
         ActiveTurn {
             window: window.label().to_string(),
             cwd,
             app_allowed,
+            terminals_allowed,
         },
     );
     Ok(())
@@ -624,6 +647,12 @@ pub fn control_scopes(cwd: String, files: Vec<String>) -> Result<Vec<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Any action behind /operator.
+    fn request_grant(host: &Inner, namespace: &str, token: &str) -> Result<Grant, String> {
+        super::request_grant(host, namespace, token, "notes.list")
+    }
+
     #[test]
     fn app_tokens_are_bound_to_active_turns_and_cannot_control_orchestration() {
         let mut inner = Inner::default();
@@ -646,6 +675,7 @@ mod tests {
                 window: "main".into(),
                 cwd: "/repo".into(),
                 app_allowed: true,
+                terminals_allowed: false,
             },
         );
         assert!(request_grant(&inner, "app", "app-token").is_ok());
@@ -666,6 +696,7 @@ mod tests {
                 window: "main".into(),
                 cwd: "/repo".into(),
                 app_allowed: false,
+                terminals_allowed: false,
             },
         );
         assert!(request_grant(&inner, "app", &token).is_err());
@@ -690,6 +721,36 @@ mod tests {
         assert!(request_grant(&inner, "app", &token).is_ok());
         inner.active.remove("ordinary");
         assert!(request_grant(&inner, "app", &token).is_err());
+    }
+    #[test]
+    fn reading_terminals_and_operator_access_are_granted_apart() {
+        let mut inner = Inner::default();
+        assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
+        let token = inner.app_grants["ordinary"].token.clone();
+        let ask = |inner: &Inner, action| super::request_grant(inner, "app", &token, action);
+        assert!(ask(&inner, "terminals.read").is_err());
+        inner.active.insert(
+            "ordinary".into(),
+            ActiveTurn {
+                window: "main".into(),
+                cwd: "/repo".into(),
+                app_allowed: false,
+                terminals_allowed: true,
+            },
+        );
+        assert!(ask(&inner, "terminals.list").is_ok());
+        assert!(ask(&inner, "terminals.read").is_ok());
+        for action in ["notes.read", "sessions.send", "terminals"] {
+            assert!(matches!(ask(&inner, action), Err(error) if error == APP_TURN_INACTIVE));
+        }
+        let turn = inner.active.get_mut("ordinary").unwrap();
+        turn.app_allowed = true;
+        turn.terminals_allowed = false;
+        assert!(ask(&inner, "notes.read").is_ok());
+        assert!(matches!(ask(&inner, "terminals.read"), Err(error) if error == TERMINALS_OFF));
+        inner.active.get_mut("ordinary").unwrap().terminals_allowed = true;
+        inner.workers.insert("ordinary".into(), "lead".into());
+        assert!(ask(&inner, "terminals.read").is_err());
     }
     #[cfg(not(windows))]
     #[test]
@@ -766,6 +827,7 @@ mod tests {
                     window: window.into(),
                     cwd: format!("/{id}"),
                     app_allowed: false,
+                    terminals_allowed: false,
                 },
             );
         }

@@ -13,6 +13,15 @@ Type `/operator` at the start of a composer message to enable MonoCode access in
 - When a Mono successfully stops, archives or deletes a session it is monitoring, its pending completion report for that session is dismissed, including any queued report. The Mono confirms the action in its current reply. Reports for other sessions and other Monos are kept. Rejected launches or follow-ups return a CLI error without a later completion report.
 - `notes.list` returns titles and short previews; `notes.read` returns one full note by ID.
 
+## Reading terminals
+
+Agents can read the terminals you have open in their project, in the terminal panel or in a tab, without `/operator`. When a terminal is open, each message tells the agent which ones there are, and it reads one when your request is about it.
+
+- `terminals.list` shows each open terminal with its ID, folder and running process.
+- `terminals.read` returns the newest 200 lines as plain text, and further back on request. A terminal keeps about 2,000 lines.
+
+Agents cannot type in a terminal, and see only terminals of their own project in the same window. What an agent reads goes to its provider, like the rest of the conversation. Turn this off with **Settings → Chat → Let agents read terminals**. Codex threads need `/operator` as well, because the Codex sandbox otherwise blocks the CLI's local connection.
+
 ## Orchestration workers
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.

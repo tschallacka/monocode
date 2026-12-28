@@ -82,6 +82,16 @@ export const loadPacedReveal = pacedReveal.load;
 export const savePacedReveal = pacedReveal.save;
 export const usePacedReveal = pacedReveal.useFlag;
 
+const agentTerminalAccess = flagStore(
+  "monocode.agentTerminalAccess",
+  true,
+  "monocode:agentterminalaccesschange",
+);
+/** Agents may read the terminals open in their project, never type in them. */
+export const loadAgentTerminalAccess = agentTerminalAccess.load;
+export const saveAgentTerminalAccess = agentTerminalAccess.save;
+export const useAgentTerminalAccess = agentTerminalAccess.useFlag;
+
 const newLayoutPromptDismissed = flagStore(
   "monocode.newLayoutPromptDismissed",
   false,

@@ -39,6 +39,12 @@ import {
 import type { QuickLaunch } from "../../quick-composer/model/quickComposer";
 import type { Worktree, Worktrees } from "../../source-control/model/worktrees";
 import { pathKey, projectName } from "../../../shared/lib/paths";
+import type { AgentTerminal } from "../../terminal/model/agentTerminals";
+import {
+  TERMINAL_READ_LINES,
+  TERMINAL_READ_LINES_MAX,
+  type TerminalOutput,
+} from "../../terminal/model/terminalOutput";
 import type { SplitDir } from "../../workspace/model/layout";
 import { consumeOperatorCommand } from "../../sessions/model/operatorCommand";
 import { sessionConversationPage, type SessionReadOptions } from "./sessionConversation";
@@ -128,6 +134,12 @@ export type AgentAppHost = {
   artifact?(id: string): Promise<Artifact | null>;
   saveArtifact?(artifact: ArtifactUpsert): Promise<Artifact>;
   postArtifact?(sourceSessionId: string, card: ArtifactCard): void | Promise<void>;
+  /** The terminals open in a project the calling session may work in. */
+  terminals?(cwd: string): AgentTerminal[];
+  readTerminal?(
+    id: string,
+    options: { lines?: number; skip?: number },
+  ): Promise<TerminalOutput>;
   /** Whether the session is a Mono's own conversation, which owns memory. */
   isMono(sessionId: string): boolean;
   /**
@@ -202,6 +214,8 @@ const FIELDS = new Map<string, readonly string[]>([
   ["worktrees.create", ["branch", "base", "existing", "project"]],
   ["folders.list", ["project"]],
   ["folders.move", ["sessionId", "folderId", "newFolderName", "project"]],
+  ["terminals.list", ["project"]],
+  ["terminals.read", ["terminalId", "lines", "skip", "project"]],
   ["notes.list", ["limit", "offset"]],
   ["notes.read", ["id"]],
   ["notes.write", ["id", "title", "body", "tags"]],
@@ -827,6 +841,54 @@ async function handleHabits(
   throw new Error(`Unknown app action: ${action}`);
 }
 
+async function handleTerminals(
+  source: Session,
+  action: string,
+  input: Record<string, unknown>,
+  host: AgentAppHost,
+): Promise<unknown> {
+  if (!host.terminals || !host.readTerminal)
+    throw new Error("Terminals are unavailable");
+  const cwd = requireProject(source, input, host);
+  const terminals = host.terminals(cwd);
+  if (action === "terminals.list") return { cwd, terminals };
+  const id = optionalString(input.terminalId, "terminalId", 256);
+  const lines = input.lines ?? TERMINAL_READ_LINES;
+  const skip = input.skip ?? 0;
+  if (
+    !Number.isInteger(lines) ||
+    (lines as number) < 1 ||
+    (lines as number) > TERMINAL_READ_LINES_MAX
+  )
+    throw new Error(
+      `lines must be an integer from 1 to ${TERMINAL_READ_LINES_MAX}`,
+    );
+  if (!Number.isInteger(skip) || (skip as number) < 0)
+    throw new Error("skip must be a non-negative integer");
+  if (!terminals.length)
+    throw new Error("No terminal is open in this project");
+  if (!id && terminals.length > 1)
+    throw new Error(
+      `Pass "terminalId" to choose one: ${terminals
+        .map((entry) => `${entry.id} (${entry.process ?? entry.title})`)
+        .join(", ")}`,
+    );
+  const terminal = id
+    ? terminals.find((entry) => entry.id === id)
+    : terminals[0];
+  if (!terminal)
+    throw new Error(
+      "No terminal with that ID is open in this project; run terminals.list",
+    );
+  return {
+    ...terminal,
+    ...(await host.readTerminal(terminal.id, {
+      lines: lines as number,
+      skip: skip as number,
+    })),
+  };
+}
+
 function artifactKind(value: unknown): ArtifactKind {
   if (value === undefined) return "document";
   if (ARTIFACT_KINDS.includes(value as ArtifactKind))
@@ -953,6 +1015,8 @@ export async function handleAgentApp(
   fields(action, input);
   if (action.startsWith("artifacts."))
     return handleArtifacts(source, requestId, action, input, host);
+  if (action.startsWith("terminals."))
+    return handleTerminals(source, action, input, host);
   if (action.startsWith("soul."))
     return handleSoul(source, action, input, host);
   if (action.startsWith("memory."))

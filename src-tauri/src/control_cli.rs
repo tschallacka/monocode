@@ -82,7 +82,7 @@ const ACTIONS: [&str; 12] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
 ];
-const APP_ACTIONS: [&str; 32] = [
+const APP_ACTIONS: [&str; 34] = [
     "models.list",
     "sessions.list",
     "sessions.read",
@@ -96,6 +96,8 @@ const APP_ACTIONS: [&str; 32] = [
     "worktrees.create",
     "folders.list",
     "folders.move",
+    "terminals.list",
+    "terminals.read",
     "notes.list",
     "notes.read",
     "notes.write",
@@ -203,6 +205,18 @@ Actions:
   folders.list   {}  Folders in your current project.
   folders.move   {"sessionId":"...","folderId":"..."}
                   Or use "newFolderName":"Research" to create a folder.
+  terminals.list {}  Terminals the user has open in your project: ID, title,
+                  folder, running process and which tab is selected. This and
+                  terminals.read follow the user's "Let agents read terminals"
+                  setting and work without /operator.
+  terminals.read {"terminalId":"...","lines":200,"skip":0}
+                  The newest lines a terminal shows, as plain text. terminalId
+                  may be left out when one terminal is open. lines is 1-2000;
+                  long output is cut to the newest part. Pass olderSkip from
+                  the result as skip to read further back. A terminal keeps
+                  about 2000 lines. Read only: you cannot type in a terminal.
+                  Reads are not repeated for the same --request-id; leave it
+                  out to see new output.
   notes.list     {"limit":30,"offset":0}  Titles and short previews only.
   notes.read     {"id":"..."}  Full body of one note.
   notes.write    {"title":"Plan","body":"Markdown","tags":["work"]}
@@ -660,6 +674,8 @@ mod tests {
         for action in [
             "worktrees.list",
             "worktrees.create",
+            "terminals.list",
+            "terminals.read",
             "artifacts.list",
             "artifacts.read",
             "artifacts.write",

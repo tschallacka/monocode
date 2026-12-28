@@ -18,6 +18,8 @@ const ACTION_LABELS: Record<string, string> = {
   "sessions.delete": "Delete a session",
   "folders.list": "List folders",
   "folders.move": "Move a session",
+  "terminals.list": "List terminals",
+  "terminals.read": "Read a terminal",
   "notes.list": "List notes",
   "notes.read": "Read a note",
   "notes.write": "Write a note",

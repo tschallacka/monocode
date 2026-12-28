@@ -15,6 +15,7 @@ import {
   isMacTerminalClearShortcut,
   macTerminalShortcutData,
 } from "../model/terminalKeys";
+import { registerTerminalOutput } from "../model/terminalOutput";
 import {
   defaultTerminalTitle,
   scanOscCwd,
@@ -191,6 +192,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
     term.loadAddon(new WebLinksAddon((_event, uri) => openTerminalLink(uri)));
     term.open(host);
     termRef.current = term;
+    const unregisterOutput = registerTerminalOutput(id, term);
     let closed = false;
 
     const onCopy = (event: ClipboardEvent) => {
@@ -380,6 +382,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
 
     return () => {
       closed = true;
+      unregisterOutput();
       cancelAnimationFrame(frame);
       if (raf) cancelAnimationFrame(raf);
       observer.disconnect();
