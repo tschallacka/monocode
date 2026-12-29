@@ -258,6 +258,7 @@ import {
   nextTerminalTitle,
   openChangesTab,
   openCommitTab,
+  openDatabaseTab,
   newAgentTab,
   openEditorTab,
   openSessionChangesTab,
@@ -620,6 +621,13 @@ import {
   consumeOperatorCommand,
   operatorEnabledInThread,
 } from "../features/sessions/model/operatorCommand";
+import {
+  agentDatabases,
+  databases,
+  databasesNote,
+} from "../features/databases/model/databases";
+import type { DatabaseTabSource } from "../features/databases/model/tab";
+import { DatabasePrompts } from "../features/databases/ui/DatabasePrompts";
 import {
   createCoordinatorProject,
   createMono,
@@ -2239,9 +2247,12 @@ function Workspace({
       : loadProjectSidebarTab(sidebarCwd);
   const setSidebarTab = useCallback(
     (tab: SidebarTabId, project?: string) => {
-      // Inset: Explorer and Changes open in the right panel; the sidebar stays
-      // on the sessions.
-      if (insetLayoutRef.current && (tab === "files" || tab === "changes")) {
+      // Inset: Explorer, Changes and Databases open in the right panel; the
+      // sidebar stays on the sessions.
+      if (
+        insetLayoutRef.current &&
+        (tab === "files" || tab === "changes" || tab === "databases")
+      ) {
         showRightPanel(tab);
         return;
       }
@@ -4796,6 +4807,19 @@ function Workspace({
                 pin,
               )
             : tab,
+        ),
+      );
+      setComposerFocused(false);
+    },
+    [activeTabId],
+  );
+
+  const onOpenDatabase = useCallback(
+    (source: DatabaseTabSource, pin?: boolean) => {
+      const cwd = sidebarCwdRef.current;
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === activeTabId ? openDatabaseTab(tab, cwd, source, pin) : tab,
         ),
       );
       setComposerFocused(false);
@@ -8799,6 +8823,21 @@ function Workspace({
             );
           } else if (!mono && !rawCommand && loadSessionSteps()) {
             appContext.push(sessionStepRules());
+          }
+          // The databases the user connected are theirs to query; see
+          // `database_folder` in control.rs for the sessions that may.
+          if (
+            !rawCommand &&
+            !current.inboxAsk &&
+            !orchestrator.forSession(sessionId) &&
+            !isRemoteProjectPath(current.cwd) &&
+            (current.harness !== "codex" || operatorAccess)
+          ) {
+            const list = await databases.list(current.cwd).catch(() => []);
+            if (agentDatabases(list).length) {
+              const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
+              appContext.push(databasesNote(list, cli));
+            }
           }
           if (operatorCommand.matched || handAgent) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
@@ -14725,6 +14764,7 @@ function Workspace({
       onOpenDiff={onOpenWorkingTreeDiff}
       onOpenAllChanges={onOpenAllChanges}
       onOpenCommit={onOpenCommit}
+      onOpenDatabase={onOpenDatabase}
       selectedDiffPath={
         activeTab ? selectedChangePath(activeTab, gitCwd) : undefined
       }
@@ -15471,6 +15511,7 @@ function Workspace({
             }
             onHeightChange={setNewLayoutNoticeHeight}
           />
+          <DatabasePrompts />
           <ResourcePressureNotice
             sessions={sessionsRef}
             onStopAgent={(id) => onStop(id, true)}

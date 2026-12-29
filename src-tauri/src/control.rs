@@ -179,6 +179,24 @@ fn request_grant(host: &Inner, namespace: &str, token: &str) -> Result<Grant, St
     Ok(grant)
 }
 
+/// Where the session behind a database call works, which decides the databases
+/// it sees. Connecting one is the user's permission, so /operator is not
+/// needed. A run's lead and workers have no app access.
+fn database_folder(host: &Inner, token: &str) -> Result<String, String> {
+    let grant = host
+        .app_grants
+        .values()
+        .find(|grant| grant.token == token)
+        .ok_or("Connection revoked or unauthorized")?;
+    let orchestrated =
+        host.grants.contains_key(&grant.session) || host.workers.contains_key(&grant.session);
+    host.active
+        .get(&grant.session)
+        .filter(|turn| !orchestrated && turn.window == grant.window)
+        .map(|turn| turn.cwd.clone())
+        .ok_or_else(|| "Databases can only be queried during a turn of an ordinary chat.".into())
+}
+
 pub fn init(app: &AppHandle) -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let endpoint = listener
@@ -233,6 +251,15 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
             || request.request_id.len() > 128
         {
             return Err("Invalid input or request ID".into());
+        }
+        if request.namespace == "app" && request.action.starts_with("databases.") {
+            let cwd = {
+                let host = inner.lock().map_err(|_| "Control service unavailable")?;
+                database_folder(&host, &request.token)?
+            };
+            let result =
+                crate::databases::agent_request(app, &cwd, &request.action, &request.input)?;
+            return Ok(json!({"ok": true, "result": result}));
         }
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = mpsc::channel();
@@ -654,6 +681,25 @@ mod tests {
         assert!(request_grant(&inner, "app", "app-token").is_err());
         inner.active.remove("ordinary");
         assert!(request_grant(&inner, "app", "app-token").is_err());
+    }
+    #[test]
+    fn databases_need_a_running_turn_but_no_operator_access() {
+        let mut inner = Inner::default();
+        assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
+        let token = inner.app_grants["ordinary"].token.clone();
+        assert!(database_folder(&inner, &token).is_err());
+        inner.active.insert(
+            "ordinary".into(),
+            ActiveTurn {
+                window: "main".into(),
+                cwd: "/repo/tree".into(),
+                app_allowed: false,
+            },
+        );
+        assert_eq!(database_folder(&inner, &token).unwrap(), "/repo/tree");
+        assert!(database_folder(&inner, "guess").is_err());
+        inner.workers.insert("ordinary".into(), "lead".into());
+        assert!(database_folder(&inner, &token).is_err());
     }
     #[test]
     fn app_token_survives_normal_turns_but_only_works_when_opted_in() {

@@ -13,6 +13,10 @@ Type `/operator` at the start of a composer message to enable MonoCode access in
 - When a Mono successfully stops, archives or deletes a session it is monitoring, its pending completion report for that session is dismissed, including any queued report. The Mono confirms the action in its current reply. Reports for other sessions and other Monos are kept. Rejected launches or follow-ups return a CLI error without a later completion report.
 - `notes.list` returns titles and short previews; `notes.read` returns one full note by ID.
 
+## Databases
+
+`databases.list`, `databases.schema` and `databases.query` read the [databases you connected](databases.md) in the project. Agents get these without `/operator`, except Codex, whose sandbox only reaches MonoCode in a thread with operator access.
+
 ## Orchestration workers
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.

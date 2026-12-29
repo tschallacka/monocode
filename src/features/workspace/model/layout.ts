@@ -1,6 +1,10 @@
 import type { ReleaseNotesTabSource } from "../../../app/model/releaseNotes";
 import type { GitFileDiffKind } from "../../../platform/tauri/fs";
 import {
+  databaseTabKey,
+  type DatabaseTabSource,
+} from "../../databases/model/tab";
+import {
   applyTerminalMeta,
   defaultTerminalTitle,
   type TerminalMetaPatch,
@@ -72,6 +76,8 @@ export type FilePaneTab = {
   sessionChanges?: SessionChangesSource;
   /** Historical commit review (unified diff, read-only). */
   commit?: CommitTabSource;
+  /** The rows of a database table, or a console to query one. */
+  database?: DatabaseTabSource;
   /** Read-only transcript of an orchestration worker. Live only — not persisted. */
   agent?: AgentTabSource;
   terminal?: boolean;
@@ -196,6 +202,18 @@ export function newCommitTab(
     cwd,
     ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
     commit,
+  };
+}
+
+export function newDatabaseTab(
+  cwd: string,
+  database: DatabaseTabSource,
+): FilePaneTab {
+  return {
+    id: crypto.randomUUID(),
+    path: databaseTabKey(database),
+    cwd,
+    database,
   };
 }
 
@@ -420,6 +438,12 @@ export function isCommitTab(
   return !!file.commit;
 }
 
+export function isDatabaseTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { database: DatabaseTabSource } {
+  return !!file.database;
+}
+
 export function isTerminalTab(file: FilePaneTab): boolean {
   return !!file.terminal;
 }
@@ -435,6 +459,7 @@ export function isVirtualDocumentTab(file: FilePaneTab): boolean {
     isPlanTab(file) ||
     isReleaseNotesTab(file) ||
     isCommitTab(file) ||
+    isDatabaseTab(file) ||
     isAgentTab(file)
   );
 }
@@ -517,6 +542,7 @@ export function editorTabKey(file: FilePaneTab): string {
   if (file.plan) return `plan:${file.plan.blockId}`;
   if (file.releaseNotes) return `release-notes:${file.releaseNotes.version}`;
   if (file.commit) return `commit:${file.cwd}:${file.commit.sha}`;
+  if (file.database) return databaseTabKey(file.database);
   if (file.sessionChanges)
     return `session-changes:${file.cwd}:${file.sessionChanges.sessionId}`;
   if (file.changes) return `changes:${file.cwd}`;
@@ -545,7 +571,8 @@ export function isPreviewableTab(file: FilePaneTab): boolean {
     !file.agent &&
     !file.plan &&
     !file.releaseNotes &&
-    !file.changes
+    !file.changes &&
+    (!file.database || file.database.table !== undefined)
   );
 }
 
@@ -775,6 +802,16 @@ export function openCommitTab(
   pin = false,
 ): WorkspaceTab {
   return openEditorTab(tab, newCommitTab(cwd, commit, projectCwd), { pin });
+}
+
+/** Focus a table or a connection's console, creating the tab if needed. */
+export function openDatabaseTab(
+  tab: WorkspaceTab,
+  cwd: string,
+  source: DatabaseTabSource,
+  pin = false,
+): WorkspaceTab {
+  return openEditorTab(tab, newDatabaseTab(cwd, source), { pin });
 }
 
 function dropPerFileReviewTabs(

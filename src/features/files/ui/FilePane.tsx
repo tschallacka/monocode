@@ -10,6 +10,7 @@ import {
   isAgentTab,
   isChangesTab,
   isCommitTab,
+  isDatabaseTab,
   isPlanTab,
   isReleaseNotesTab,
   isReviewTab,
@@ -39,6 +40,10 @@ import { isRemoteProjectPath } from "../../projects/model/recents";
 const CommitDiff = lazySurface(async () => {
   const module = await import("../../source-control/ui/CommitDiff");
   return { default: module.CommitDiff };
+});
+const DatabaseTab = lazySurface(async () => {
+  const module = await import("../../databases/ui/DatabaseTab");
+  return { default: module.DatabaseTab };
 });
 const FileEditor = lazySurface(async () => {
   const module = await import("./FileEditor");
@@ -163,6 +168,12 @@ function FilePaneComponent({
                 <CommitDiff
                   cwd={file.cwd}
                   sha={file.commit.sha}
+                  visible={active}
+                />
+              ) : isDatabaseTab(file) ? (
+                <DatabaseTab
+                  project={file.cwd}
+                  source={file.database}
                   visible={active}
                 />
               ) : unifiedReview ? (

@@ -443,7 +443,7 @@ impl Drop for Tunnel {
     }
 }
 impl Tunnel {
-    fn alive(&mut self) -> bool {
+    pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
     pub fn start(
@@ -458,25 +458,79 @@ impl Tunnel {
         target: &SshTarget,
         job: Option<&Arc<Job>>,
         askpass: Option<&Askpass>,
-        mut command: Command,
+        command: Command,
     ) -> Result<Self, String> {
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        Self::open(
+            &target.target,
+            &format!("127.0.0.1:{}", target.remote_port),
+            askpass,
+            command,
+            Duration::from_secs(if job.is_some() { 150 } else { 20 }),
+            &|| job.is_some_and(|job| job.cancelled.load(Ordering::Relaxed)),
+        )
+        .map_err(|error| match error {
+            TunnelError::Cancelled => "Connection cancelled".into(),
+            TunnelError::Ended(reason) => format!(
+                "SSH connection failed: {reason}. Open Settings → Connections and reconnect to check access."
+            ),
+            TunnelError::TimedOut => {
+                "SSH timed out. Open Settings → Connections and reconnect to authenticate.".into()
+            }
+            TunnelError::Other(error) => error,
+        })
+    }
+
+    /// A tunnel to `destination`, a host and port as `target` sees them.
+    /// Without `askpass` it only works when OpenSSH needs no answers.
+    pub fn forward(
+        target: &SshTarget,
+        destination: &str,
+        key: Option<&str>,
+        askpass: Option<&Askpass>,
+    ) -> Result<Self, TunnelError> {
+        let mut command = command(target, askpass.is_some());
+        if let Some(key) = key {
+            command.arg("-i").arg(crate::fs::expand_home(key));
+        }
+        let limit = Duration::from_secs(if askpass.is_some() { 150 } else { 20 });
+        Self::open(
+            &target.target,
+            destination,
+            askpass,
+            command,
+            limit,
+            &|| false,
+        )
+    }
+
+    fn open(
+        target: &str,
+        destination: &str,
+        askpass: Option<&Askpass>,
+        mut command: Command,
+        limit: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, TunnelError> {
+        let other = |error: std::io::Error| TunnelError::Other(error.to_string());
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(other)?;
+        let port = listener.local_addr().map_err(other)?.port();
         if let Some(askpass) = askpass {
-            askpass.configure(&mut command)?;
+            askpass
+                .configure(&mut command)
+                .map_err(TunnelError::Other)?;
         }
         command.args([
             "-N",
             "-L",
-            &format!("127.0.0.1:{port}:127.0.0.1:{}", target.remote_port),
+            &format!("127.0.0.1:{port}:{destination}"),
             "--",
-            &target.target,
+            target,
         ]);
         command.stdin(Stdio::null()).stdout(Stdio::null());
         drop(listener);
         let mut child = command
             .spawn()
-            .map_err(|e| format!("Could not start OpenSSH: {e}"))?;
+            .map_err(|e| TunnelError::Other(format!("Could not start OpenSSH: {e}")))?;
         let mut reader = child.stderr.take().unwrap();
         let stderr = Arc::new(Mutex::new(String::new()));
         let errors = stderr.clone();
@@ -497,16 +551,14 @@ impl Tunnel {
             port,
             stderr,
         };
-        let deadline = Instant::now() + Duration::from_secs(if job.is_some() { 150 } else { 20 });
+        let deadline = Instant::now() + limit;
         loop {
-            if job.is_some_and(|j| j.cancelled.load(Ordering::Relaxed)) {
-                return Err("Connection cancelled".into());
+            if cancelled() {
+                return Err(TunnelError::Cancelled);
             }
             if !tunnel.alive() {
-                return Err(format!(
-                    "SSH connection failed: {}. Open Settings → Connections and reconnect to check access.",
-                    tunnel.stderr.lock().unwrap().trim()
-                ));
+                let reason = tunnel.stderr.lock().unwrap().trim().to_string();
+                return Err(TunnelError::Ended(reason));
             }
             if TcpStream::connect_timeout(
                 &([127, 0, 0, 1], port).into(),
@@ -517,14 +569,19 @@ impl Tunnel {
                 return Ok(tunnel);
             }
             if Instant::now() >= deadline {
-                return Err(
-                    "SSH timed out. Open Settings → Connections and reconnect to authenticate."
-                        .into(),
-                );
+                return Err(TunnelError::TimedOut);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+pub enum TunnelError {
+    Cancelled,
+    /// OpenSSH stopped, with what it said.
+    Ended(String),
+    TimedOut,
+    Other(String),
 }
 
 #[derive(Default)]
@@ -761,6 +818,64 @@ mod tests {
             // A client disappearing must not kill the independently owned host.
             assert!(TcpStream::connect(("127.0.0.1", target.remote_port)).is_ok());
         }
+    }
+    /// A stand-in for OpenSSH: it notes what it was asked and then does `rest`.
+    #[cfg(unix)]
+    fn stand_in(asked: &std::path::Path, rest: &str) -> Command {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(format!("printf '%s\\n' \"$@\" > \"$0\"; {rest}"))
+            .arg(asked)
+            .stderr(Stdio::piped());
+        command
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tunnel_is_ready_once_its_port_answers() {
+        let asked = std::env::temp_dir().join(format!("monocode-tunnel-{}", uuid::Uuid::new_v4()));
+        let open = |rest: &str, limit: u64| {
+            Tunnel::open(
+                "me@far",
+                "db.internal:3306",
+                None,
+                stand_in(&asked, rest),
+                Duration::from_millis(limit),
+                &|| false,
+            )
+        };
+        let ended = open("echo 'Permission denied' >&2; sleep 0.2; exit 255", 5_000);
+        assert!(matches!(ended, Err(TunnelError::Ended(reason)) if reason == "Permission denied"));
+        assert!(matches!(
+            open("exec sleep 30", 400),
+            Err(TunnelError::TimedOut)
+        ));
+        std::fs::remove_file(&asked).unwrap();
+
+        let file = asked.clone();
+        let far = std::thread::spawn(move || loop {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let lines: Vec<_> = text.lines().map(str::to_string).collect();
+            if lines.len() == 5 {
+                let port = lines[2].split(':').nth(1).unwrap().to_string();
+                return (
+                    TcpListener::bind(format!("127.0.0.1:{port}")).unwrap(),
+                    lines,
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        });
+        let mut tunnel = open("exec sleep 30", 5_000).ok().unwrap();
+        let (listener, lines) = far.join().unwrap();
+        assert_eq!(listener.local_addr().unwrap().port(), tunnel.port);
+        let forward = format!("127.0.0.1:{}:db.internal:3306", tunnel.port);
+        assert_eq!(lines, ["-N", "-L", &forward, "--", "me@far"]);
+        assert!(tunnel.alive());
+        tunnel.child.kill().unwrap();
+        tunnel.child.wait().unwrap();
+        assert!(!tunnel.alive());
+        std::fs::remove_file(asked).unwrap();
     }
     #[test]
     fn ssh_targets_cannot_inject_options_or_shell_commands() {
