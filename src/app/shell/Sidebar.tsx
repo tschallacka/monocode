@@ -18,6 +18,8 @@ import {
   useProjectLabel,
 } from "../../features/projects/ui/CurrentProjectIcon";
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
+import type { DatabaseTabSource } from "../../features/databases/model/tab";
+import { DatabasePanel } from "../../features/databases/ui/DatabasePanel";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Archive,
@@ -30,6 +32,7 @@ import {
   CircleDashed,
   CircleDot,
   Clock,
+  Database,
   FileScript,
   Folder,
   GitBranch,
@@ -285,6 +288,7 @@ const TAB_LABELS: Record<SidebarTab | RightPanelTab, string> = {
   files: "Explorer",
   changes: "Changes",
   graph: "History",
+  databases: "Databases",
 };
 
 const COMPACT_TAB_ICONS: Record<SidebarTab, typeof PanelLeft> = {
@@ -292,7 +296,13 @@ const COMPACT_TAB_ICONS: Record<SidebarTab, typeof PanelLeft> = {
   inbox: Inbox,
   files: FileScript,
   changes: GitBranch,
+  databases: Database,
 };
+
+/** Databases is an icon, which leaves the names of the others their room. */
+function tabWidth(tab: SidebarTab | RightPanelTab): string {
+  return tab === "databases" ? "w-8 shrink-0" : "min-w-0 flex-1";
+}
 
 function projectPathBusy(
   paths: Iterable<string> | undefined,
@@ -373,6 +383,7 @@ type Props = {
   onOpenAllChanges?: (kind: GitFileDiffKind) => void;
   onOpenCommit?: (commit: GitHistoryCommit, pin?: boolean) => void;
   onOpenBranchDiff?: (base?: string) => void;
+  onOpenDatabase?: (source: DatabaseTabSource, pin?: boolean) => void;
   selectedDiffPath?: string;
   selectedDiffKind?: GitFileDiffKind;
   selectedCommitSha?: string;
@@ -501,6 +512,7 @@ function SidebarComponent({
   onOpenAllChanges,
   onOpenCommit,
   onOpenBranchDiff,
+  onOpenDatabase,
   selectedDiffPath,
   selectedDiffKind,
   selectedCommitSha,
@@ -2165,7 +2177,7 @@ function SidebarComponent({
       <div
         key={itemId}
         ref={(el) => sortable.setItemRef(itemId, el)}
-        className="reorder-item workspace-tab relative flex min-w-0 flex-1 touch-none items-stretch"
+        className={`reorder-item workspace-tab relative flex touch-none items-stretch ${tabWidth(itemId)}`}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           sortable.onItemPointerDown(itemId, event);
@@ -2175,7 +2187,14 @@ function SidebarComponent({
           type="button"
           role="tab"
           aria-selected={active}
-          aria-label={isChangesTab ? changesLabel : undefined}
+          aria-label={
+            isChangesTab
+              ? changesLabel
+              : itemId === "databases"
+                ? TAB_LABELS.databases
+                : undefined
+          }
+          title={itemId === "databases" ? TAB_LABELS.databases : undefined}
           data-tauri-drag-region="false"
           onClick={() => {
             if (sortable.consumeClick()) return;
@@ -2187,6 +2206,8 @@ function SidebarComponent({
         >
           {isChangesTab && hasChangeStats ? (
             <DiffStat additions={changeAdditions} deletions={changeDeletions} />
+          ) : itemId === "databases" ? (
+            <Database className="size-3.5" />
           ) : (
             <span className="block truncate leading-label">
               {TAB_LABELS[itemId]}
@@ -2680,6 +2701,19 @@ function SidebarComponent({
       {resizeHandle}
     </aside>
   ) : null;
+
+  const databasesPane =
+    paneTab === "databases" ? (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <DatabasePanel
+          key={cwd}
+          project={cwd}
+          compactHeader={inset}
+          onOpen={onOpenDatabase ?? (() => {})}
+        />
+      </div>
+    ) : null;
+
   const graphPane = paneHost && paneTab === "graph" ? (
     <div
       role="tabpanel"
@@ -3198,6 +3232,7 @@ function SidebarComponent({
           )}
         </div>
         {paneHost ? null : changesPane}
+        {paneHost ? null : databasesPane}
         {showSidebarFooter ? (
           <>
             <LiveAgentsPreview
@@ -3422,6 +3457,7 @@ function SidebarComponent({
               {filesPane}
               {changesPane}
               {graphPane}
+              {databasesPane}
             </RightPanel>,
             paneHost.host,
           )
@@ -4303,7 +4339,7 @@ function RightPanel({
             <div
               key={itemId}
               ref={(el) => sortable.setItemRef(itemId, el)}
-              className="reorder-item workspace-tab relative flex min-w-0 flex-1 touch-none items-stretch"
+              className={`reorder-item workspace-tab relative flex touch-none items-stretch ${tabWidth(itemId)}`}
               onPointerDown={(event) => {
                 sortable.onItemPointerDown(itemId, event);
               }}
@@ -4312,8 +4348,14 @@ function RightPanel({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                aria-label={isChangesTab ? changesLabel : undefined}
-                data-tauri-drag-region="false"
+                aria-label={
+                  isChangesTab
+                    ? changesLabel
+                    : itemId === "databases"
+                      ? TAB_LABELS.databases
+                      : undefined
+                }
+                title={itemId === "databases" ? TAB_LABELS.databases : undefined}
                 onClick={() => {
                   if (sortable.consumeClick()) return;
                   onTabChange(itemId);
@@ -4327,6 +4369,8 @@ function RightPanel({
                     additions={changeAdditions}
                     deletions={changeDeletions}
                   />
+                ) : itemId === "databases" ? (
+                  <Database className="size-3.5" />
                 ) : (
                   <span className="block truncate leading-label">
                     {TAB_LABELS[itemId]}

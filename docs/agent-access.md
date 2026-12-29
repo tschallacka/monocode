@@ -26,6 +26,10 @@ Agents cannot type in a terminal, and see only terminals of their own project in
 
 While a chat is open in the [browser extension](browser-extension.md), its agent can use the `browser.*` actions on the tabs shared with it. These need no `/operator`. The agent sees the exact fields with `app browser --help`.
 
+## Databases
+
+`databases.list`, `databases.schema` and `databases.query` read the [databases you connected](databases.md) in the project. Agents get these without `/operator`, except Codex, whose sandbox only reaches MonoCode in a thread with operator access.
+
 ## Orchestration workers
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.

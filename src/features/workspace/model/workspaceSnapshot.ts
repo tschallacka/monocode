@@ -19,6 +19,7 @@ import {
   type WorkspaceTab,
 } from "./layout";
 import type { ReleaseNotesTabSource } from "../../../app/model/releaseNotes";
+import { sanitizeDatabaseTab } from "../../databases/model/tab";
 import {
   clampDockSize,
   isDockSide,
@@ -595,6 +596,19 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     return null;
   if (hasSessionChanges && !sessionChanges) return null;
   if (hasRemoteFile && !remoteFile) return null;
+  const database = sanitizeDatabaseTab(value.database);
+  if ("database" in value) {
+    const other =
+      value.plan != null ||
+      releaseNotes ||
+      commit ||
+      sessionChanges ||
+      remoteFile ||
+      value.review === true ||
+      value.changes === true ||
+      value.terminal === true;
+    if (!database || other) return null;
+  }
   const remoteOwner =
     remoteFile && typeof value.projectCwd === "string"
       ? parseRemotePath(value.projectCwd)
@@ -651,6 +665,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     ...(releaseNotes ? { releaseNotes } : {}),
     ...(commit ? { commit } : {}),
     ...(branchDiff ? { branchDiff } : {}),
+    ...(database ? { database } : {}),
     ...(sessionChanges ? { sessionChanges, review: true } : {}),
     ...(value.review === true ? { review: true } : {}),
     ...(value.changes === true ? { changes: true, review: true } : {}),

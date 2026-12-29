@@ -16,6 +16,7 @@ mod codex_mono_store;
 mod control;
 pub mod control_cli;
 mod cursor_store;
+mod databases;
 mod devin_config;
 mod devin_usage;
 mod external_editor;
@@ -291,6 +292,7 @@ pub fn run() {
         .setup(|app| {
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
+            databases::init(app.handle())?;
             control::init(app.handle())?;
             // The app works without a browser; a failure here only costs the link.
             if let Err(error) = browser_link::init(app.handle()) {
@@ -451,6 +453,20 @@ pub fn run() {
             jira::jira_issue_details,
             jira::jira_issue_thread,
             jira::jira_issue_comment,
+            databases::databases_list,
+            databases::databases_save,
+            databases::databases_remove,
+            databases::databases_connect,
+            databases::databases_disconnect,
+            databases::databases_answer,
+            databases::databases_schemas,
+            databases::databases_tables,
+            databases::databases_table,
+            databases::databases_browse,
+            databases::databases_query,
+            databases::databases_stop,
+            databases::databases_phpstorm,
+            databases::databases_import,
             link_preview::fetch_link_preview,
             fs::git_branches,
             fs::git_checkout,
@@ -738,6 +754,7 @@ pub fn run() {
         }
         tauri::RunEvent::Exit => {
             handle.state::<remote::RemoteConnections>().shutdown();
+            handle.state::<databases::Databases>().shutdown();
             reap_harness_children(handle);
         }
         _ => {}

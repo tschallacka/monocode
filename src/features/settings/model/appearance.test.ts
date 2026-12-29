@@ -100,18 +100,28 @@ describe("right panel tabs", () => {
     expect(loadRightPanelTab()).toBe("files");
   });
 
-  it("adds Graph after the existing Explorer/Changes order", () => {
+  it("adds newer tabs after the existing Explorer/Changes order", () => {
     localStorage.setItem(
       "monocode.sidebarTabOrder",
       JSON.stringify(["sessions", "changes", "inbox", "files"]),
     );
-    expect(loadRightPanelTabOrder()).toEqual(["changes", "files", "graph"]);
+    expect(loadRightPanelTabOrder()).toEqual([
+      "changes",
+      "files",
+      "graph",
+      "databases",
+    ]);
   });
 
   it("persists an independent order without changing the classic sidebar", () => {
     const classic = loadSidebarTabOrder();
-    saveRightPanelTabOrder(["graph", "files", "changes"]);
-    expect(loadRightPanelTabOrder()).toEqual(["graph", "files", "changes"]);
+    saveRightPanelTabOrder(["databases", "graph", "files", "changes"]);
+    expect(loadRightPanelTabOrder()).toEqual([
+      "databases",
+      "graph",
+      "files",
+      "changes",
+    ]);
     expect(loadSidebarTabOrder()).toEqual(classic);
   });
 
@@ -120,9 +130,19 @@ describe("right panel tabs", () => {
       "monocode.rightPanelTabOrder",
       JSON.stringify(["graph", "unknown", "graph"]),
     );
-    expect(loadRightPanelTabOrder()).toEqual(["graph", "files", "changes"]);
+    expect(loadRightPanelTabOrder()).toEqual([
+      "graph",
+      "files",
+      "changes",
+      "databases",
+    ]);
     localStorage.setItem("monocode.rightPanelTabOrder", "invalid JSON");
-    expect(loadRightPanelTabOrder()).toEqual(["files", "changes", "graph"]);
+    expect(loadRightPanelTabOrder()).toEqual([
+      "files",
+      "changes",
+      "graph",
+      "databases",
+    ]);
   });
 });
 

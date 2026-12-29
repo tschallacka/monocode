@@ -50,6 +50,7 @@ Claude Code runs in MonoCode through its CLI, and MonoCode does not have the Cla
 - [Linux installation](docs/install.md)
 - [Agent access with /operator](docs/agent-access.md)
 - [Browser extension](docs/browser-extension.md)
+- [Databases](docs/databases.md)
 - [Remote sessions, experimental](docs/remote-access.md)
 
 ## Build from source

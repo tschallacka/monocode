@@ -1,6 +1,9 @@
+import { databaseTabTitle } from "../../databases/model/tab";
 import {
+  Database,
   GitCompare,
   GripVertical,
+  Table,
   Terminal,
   X,
 } from "../../../shared/ui/icons";
@@ -17,6 +20,7 @@ import {
   isChangesTab,
   isBranchDiffTab,
   isCommitTab,
+  isDatabaseTab,
   isFilesystemTab,
   isModsTab,
   isPlanTab,
@@ -188,6 +192,17 @@ export function surfaceTabPresentation(
     };
   }
 
+  if (isDatabaseTab(file)) {
+    const { name: connection, schema, table } = file.database;
+    const name = databaseTabTitle(file.database);
+    return {
+      name,
+      label: name,
+      iconName: "DATABASE",
+      tooltip: table ? `${connection}: ${schema}.${table}` : name,
+    };
+  }
+
   const review = isReviewTab(file);
   const terminal = isTerminalTab(file);
   const name = isPlanTab(file)
@@ -322,6 +337,7 @@ export function SurfaceTabs({
           const active = !closing && file.id === activeFileId;
           const dirty = dirtyFileIds.has(file.id);
           const errors = fileErrorCounts.get(file.id) ?? 0;
+          const DatabaseIcon = file.database?.table ? Table : Database;
           const changes = isChangesTab(file);
           const commit = isCommitTab(file);
           const review = isReviewTab(file) && !changes;
@@ -400,6 +416,8 @@ export function SurfaceTabs({
                     harness={agent.harness}
                     className="size-3.5 shrink-0"
                   />
+                ) : isDatabaseTab(file) ? (
+                  <DatabaseIcon className="size-3.5 shrink-0" />
                 ) : changes || commit || review ? (
                   <GitCompare
                     className="size-3.5 shrink-0"

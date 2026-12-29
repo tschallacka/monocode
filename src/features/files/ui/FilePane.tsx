@@ -12,6 +12,7 @@ import {
   isBranchDiffTab,
   isCommitTab,
   isModsTab,
+  isDatabaseTab,
   isPlanTab,
   isReleaseNotesTab,
   isReviewTab,
@@ -46,6 +47,10 @@ const CommitDiff = lazySurface(async () => {
 const BranchDiff = lazySurface(async () => {
   const module = await import("../../source-control/ui/BranchDiff");
   return { default: module.BranchDiff };
+});
+const DatabaseTab = lazySurface(async () => {
+  const module = await import("../../databases/ui/DatabaseTab");
+  return { default: module.DatabaseTab };
 });
 const FileEditor = lazySurface(async () => {
   const module = await import("./FileEditor");
@@ -176,6 +181,12 @@ function FilePaneComponent({
                 <CommitDiff
                   cwd={file.cwd}
                   sha={file.commit.sha}
+                  visible={active}
+                />
+              ) : isDatabaseTab(file) ? (
+                <DatabaseTab
+                  project={file.cwd}
+                  source={file.database}
                   visible={active}
                 />
               ) : unifiedReview ? (

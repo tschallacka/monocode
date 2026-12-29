@@ -1,6 +1,10 @@
 import type { ReleaseNotesTabSource } from "../../../app/model/releaseNotes";
 import type { GitFileDiffKind } from "../../../platform/tauri/fs";
 import {
+  databaseTabKey,
+  type DatabaseTabSource,
+} from "../../databases/model/tab";
+import {
   applyTerminalMeta,
   defaultTerminalTitle,
   type TerminalMetaPatch,
@@ -85,6 +89,8 @@ export type FilePaneTab = {
   commit?: CommitTabSource;
   /** Read-only review of HEAD against another branch. */
   branchDiff?: BranchDiffTabSource;
+  /** The rows of a database table, or a console to query one. */
+  database?: DatabaseTabSource;
   /** Read-only transcript of an orchestration worker. Live only — not persisted. */
   agent?: AgentTabSource;
   /** A session's Claude Code mod panes. Live only — not persisted. */
@@ -225,6 +231,18 @@ export function newBranchDiffTab(
     cwd,
     ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
     branchDiff: branchDiff.base ? { base: branchDiff.base } : {},
+  };
+}
+
+export function newDatabaseTab(
+  cwd: string,
+  database: DatabaseTabSource,
+): FilePaneTab {
+  return {
+    id: crypto.randomUUID(),
+    path: databaseTabKey(database),
+    cwd,
+    database,
   };
 }
 
@@ -465,6 +483,12 @@ export function isBranchDiffTab(
   return !!file.branchDiff;
 }
 
+export function isDatabaseTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { database: DatabaseTabSource } {
+  return !!file.database;
+}
+
 export function isTerminalTab(file: FilePaneTab): boolean {
   return !!file.terminal;
 }
@@ -487,6 +511,7 @@ export function isVirtualDocumentTab(file: FilePaneTab): boolean {
     isReleaseNotesTab(file) ||
     isCommitTab(file) ||
     isBranchDiffTab(file) ||
+    isDatabaseTab(file) ||
     isAgentTab(file) ||
     isModsTab(file)
   );
@@ -573,6 +598,7 @@ export function editorTabKey(file: FilePaneTab): string {
   if (file.commit) return `commit:${file.cwd}:${file.commit.sha}`;
   // One comparison per checkout; its base can be switched inside the tab.
   if (file.branchDiff) return `branch-diff:${file.cwd}`;
+  if (file.database) return databaseTabKey(file.database);
   if (file.sessionChanges)
     return `session-changes:${file.cwd}:${file.sessionChanges.sessionId}`;
   if (file.changes) return `changes:${file.cwd}`;
@@ -602,7 +628,8 @@ export function isPreviewableTab(file: FilePaneTab): boolean {
     !file.mods &&
     !file.plan &&
     !file.releaseNotes &&
-    !file.changes
+    !file.changes &&
+    (!file.database || file.database.table !== undefined)
   );
 }
 
@@ -844,6 +871,16 @@ export function openBranchDiffTab(
   return openEditorTab(tab, newBranchDiffTab(cwd, branchDiff, projectCwd), {
     pin: true,
   });
+}
+
+/** Focus a table or a connection's console, creating the tab if needed. */
+export function openDatabaseTab(
+  tab: WorkspaceTab,
+  cwd: string,
+  source: DatabaseTabSource,
+  pin = false,
+): WorkspaceTab {
+  return openEditorTab(tab, newDatabaseTab(cwd, source), { pin });
 }
 
 function dropPerFileReviewTabs(
