@@ -74,6 +74,9 @@ pub struct Details {
     /// Whether agents may query it while it is connected.
     #[serde(default = "yes")]
     pub agents: bool,
+    /// Whether personal data is hidden in what they get.
+    #[serde(default = "yes")]
+    pub redact: bool,
 }
 
 fn yes() -> bool {
@@ -110,6 +113,7 @@ impl Details {
             name: other.name.clone(),
             project: other.project.clone(),
             agents: other.agents,
+            redact: other.redact,
             ..self.clone()
         };
         same == *other
@@ -572,7 +576,7 @@ pub(super) mod tests {
         let one = one.checked().unwrap();
         assert_eq!((one.host.as_str(), one.name.as_str()), ("::1", "shop"));
         assert_eq!(one.port(), 3306);
-        assert!(one.agents);
+        assert!(one.agents && one.redact);
         for host in ["-oProxyCommand=x", "a b", "db;rm", "a/b"] {
             let mut bad = details("x", Kind::Postgres);
             bad.host = host.into();
@@ -595,6 +599,7 @@ pub(super) mod tests {
         let mut new = Details {
             project: Some("/repo/shop".into()),
             agents: false,
+            redact: false,
             ..details("renamed", Kind::Mysql)
         };
         assert!(old.leads_to(&new));

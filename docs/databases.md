@@ -59,9 +59,45 @@ A query returns at most 1000 rows and stops after 25 seconds. Agents never get t
 password, and cannot connect a database themselves.
 
 **What a query returns goes to the provider of the agent.** Uncheck **Agents May
-Query It** in the menu of a connection to keep agents out of it, for example for a
-production database with customer data. Orchestration workers and sessions on a
-remote machine have no access.
+Query It** in the menu of a connection to keep agents out of it. Orchestration
+workers and sessions on a remote machine have no access.
+
+### Personal data
+
+Before an agent gets the result of a query, MonoCode replaces every value of a
+column with personal data by `[redacted for privacy]`. Empty values stay empty,
+and a note tells the agent which columns were replaced. You still see everything
+in the tables and the console. Uncheck **Hide Personal Data** in the
+menu of a connection to turn it off, for example for made-up test data.
+
+Two things decide, both on your computer:
+
+1. Fixed rules. Columns named after an email, address, phone, postal code, name of
+   a person, city, birthday and the like are always hidden, also under another name
+   (`lastname AS x`). So is a column with a value that looks like an email address,
+   phone number, Dutch postal code, IBAN or internet address.
+2. [Laya](https://github.com/NandhaKishorM/laya), a small classifier, judges the
+   text columns the rules cannot place, from up to 24 different values of each.
+
+MonoCode starts its own Laya server when an agent first needs it and stops it
+after 15 minutes without queries. It looks for `laya_server.py` with a `.venv` in
+`~/git/laya-dev`, `~/laya-dev` and `~/tools/laya`, and otherwise for a
+`laya-server` command. That command must listen on `LAYA_HOST` and `LAYA_PORT` and
+answer `GET /health` and `POST /v1/systemone`. When Laya is missing or does not
+answer in time, the columns it should have judged are hidden as well.
+
+This lowers the risk; it is no guarantee:
+
+- Laya makes mistakes. Of 50 made-up columns, made to be difficult, it missed 1 of
+  the 20 with personal data and hid 8 of the 30 others.
+  A name in the middle of a longer text is what it misses most easily.
+- Numbers and dates are only judged by the name of their column. Ids, such as a
+  customer number, are not hidden.
+- An agent can still learn something from a condition, such as whether an email
+  address occurs.
+
+For a database that agents must never learn anything from, uncheck **Agents May
+Query It**.
 
 ## What keeps it read-only
 
@@ -88,5 +124,11 @@ cargo test --lib databases -- --ignored
 
 Use throwaway servers: the tests connect as an administrator without a password,
 and create and drop a `monocode_test` database or schema and a user `pat`.
+
+With Laya installed, this measures how often the rules and Laya are wrong together:
+
+```bash
+cargo test --lib laya_and_the_rules_together -- --ignored --nocapture
+```
 
 Return to the [README](../README.md) for a quick start.

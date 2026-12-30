@@ -8,10 +8,8 @@ const LIMITS: Limits = Limits {
 };
 
 fn state(folder: &Path) -> Databases {
-    Databases::new(Store::load(
-        folder.join("databases.json"),
-        Vault::fixed(Some([1; 32])),
-    ))
+    let store = Store::load(folder.join("databases.json"), Vault::fixed(Some([1; 32])));
+    Databases::new(store, Laya::new(|| None))
 }
 
 fn add(state: &Databases, details: Details, password: Option<&str>) -> String {
@@ -57,6 +55,14 @@ fn reads_and_never_writes(state: &Databases, id: &str, schema: &str) {
     assert!(run("DELETE FROM customer")
         .unwrap_err()
         .contains("only reads"));
+
+    // An agent gets no personal data, whatever the query calls the columns.
+    let renamed =
+        "WITH a (x, y) AS (SELECT email, born FROM customer WHERE id = 1) SELECT * FROM a";
+    let input = json!({"database": id, "schema": schema, "sql": renamed});
+    let answer = agent_answer(state, "/", "databases.query", &input).unwrap();
+    assert_eq!(answer["rows"], json!([[privacy::HIDDEN, privacy::HIDDEN]]));
+    assert!(answer["note"].as_str().unwrap().contains("replaced: x, y."));
 
     let kind = state.store.get(id).unwrap().details.kind;
     let schemas = catalog(state, id, None, schema::schemas).unwrap();
@@ -229,10 +235,43 @@ fn agents_get_connected_databases_of_their_project_only() {
             .len()
     };
     assert_eq!((count(&shop), count(&tree), count(&other)), (1, 1, 0));
-    let query = json!({"sql": "SELECT id, born FROM customer ORDER BY id", "limit": 2});
+    let query = json!({
+        "sql": "SELECT id, born, email AS x, 'zz' AS y FROM customer ORDER BY id",
+        "limit": 2
+    });
     let answer = ask(&tree, "databases.query", query.clone()).unwrap();
-    assert_eq!(answer["columns"], json!(["id", "born"]));
-    assert_eq!(answer["rows"], json!([["1", "1990-02-03"], ["2", null]]));
+    assert_eq!(answer["columns"], json!(["id", "born", "x", "y"]));
+    let gone = privacy::HIDDEN;
+    assert_eq!(
+        answer["rows"],
+        json!([["1", gone, gone, gone], ["2", null, gone, gone]])
+    );
+    let note = answer["note"].as_str().unwrap();
+    assert!(note.contains("which was replaced: born, x."), "{note}");
+    assert!(
+        note.contains("to be safe: y. The classifier Laya is not installed."),
+        "{note}"
+    );
+    let harmless = json!({"sql": "SELECT COUNT(email) AS n FROM customer"});
+    let answer = ask(&shop, "databases.query", harmless).unwrap();
+    assert_eq!(
+        (&answer["rows"], &answer["note"]),
+        (&json!([["5"]]), &Value::Null)
+    );
+    one.redact = false;
+    state
+        .store
+        .put(Some(id.clone()), one.clone(), None, None)
+        .unwrap();
+    let answer = ask(&tree, "databases.query", query.clone()).unwrap();
+    assert_eq!(
+        answer["rows"],
+        json!([
+            ["1", "1990-02-03", "a@example.com", "zz"],
+            ["2", null, "b's", "zz"]
+        ])
+    );
+    assert_eq!(answer["note"], Value::Null);
     assert_eq!(answer["moreRows"], true);
     let named = json!({"database": "SHOP", "table": "sales"});
     let answer = ask(&shop, "databases.schema", named).unwrap();

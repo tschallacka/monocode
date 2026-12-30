@@ -24,6 +24,7 @@ function connection(
     user: "me",
     tls: "prefer",
     agents: true,
+    redact: true,
     connected: true,
     hasPassword: true,
     ...more,
@@ -47,6 +48,13 @@ describe("the note for agents", () => {
     for (const secret of ["closed", "private", "db.example", " me"])
       expect(note).not.toContain(`${secret}\n`);
     expect(note).not.toContain("db.example");
+  });
+
+  it("tells that personal data is hidden, when it is", () => {
+    const note = (redact: boolean) =>
+      databasesNote([connection("a", { redact })], "cli");
+    expect(note(true)).toContain("[redacted for privacy]");
+    expect(note(false)).not.toContain("redacted");
   });
 
   it("is empty without one", () => {

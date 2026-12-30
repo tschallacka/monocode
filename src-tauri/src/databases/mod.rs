@@ -15,12 +15,15 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::remote_ssh::{validate_target, SshTarget, Tunnel, TunnelError};
 use crate::ssh_askpass::Askpass;
 use client::{Cancel, Cell, Client, Failure, Limits, Rows, Target};
+use laya::Laya;
 use store::{Connection, Details, Kind, Store, Vault, View};
 
 mod client;
+mod laya;
 mod mysql;
 mod phpstorm;
 mod postgres;
+mod privacy;
 mod schema;
 mod sql;
 mod sqlite;
@@ -31,6 +34,8 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 const TUNNEL_IDLE: Duration = Duration::from_secs(15 * 60);
 /// A connection that rested this long is tried before it is used.
 const FRESH: Duration = Duration::from_secs(30);
+/// An agent's CLI waits 40 seconds, so a query and its check end before that.
+const ANSWER: Duration = Duration::from_secs(36);
 
 const CHANGED: &str = "monocode-databases-changed";
 const PROMPT: &str = "monocode-databases-prompt";
@@ -51,6 +56,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub struct Databases {
     store: Store,
+    laya: Laya,
     links: Mutex<HashMap<String, Arc<Link>>>,
     /// Running queries by the id their window gave them.
     running: Mutex<HashMap<String, Running>>,
@@ -71,9 +77,10 @@ impl Running {
 }
 
 impl Databases {
-    fn new(store: Store) -> Self {
+    fn new(store: Store, laya: Laya) -> Self {
         Self {
             store,
+            laya,
             links: Mutex::default(),
             running: Mutex::default(),
             prompts: Mutex::default(),
@@ -252,6 +259,7 @@ impl Databases {
     }
 
     fn tidy(&self) {
+        self.laya.tidy();
         for link in lock(&self.links).values() {
             let mut idle = lock(&link.idle);
             idle.retain(|(since, _)| since.elapsed() < IDLE);
@@ -265,6 +273,7 @@ impl Databases {
     }
 
     pub fn shutdown(&self) {
+        self.laya.stop();
         lock(&self.links).clear();
     }
 
@@ -323,10 +332,10 @@ fn belongs(project: Option<&str>, places: &[PathBuf]) -> bool {
 
 pub fn init(app: &AppHandle) -> Result<(), String> {
     let folder = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    app.manage(Databases::new(Store::load(
-        folder.join("databases.json"),
-        Vault::system(),
-    )));
+    app.manage(Databases::new(
+        Store::load(folder.join("databases.json"), Vault::system()),
+        Laya::new(laya::find),
+    ));
     let app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(60));
@@ -374,6 +383,12 @@ pub async fn databases_list(app: AppHandle, project: String) -> Result<Vec<View>
             .collect())
     })
     .await
+}
+
+/// Where the classifier for personal data is, or None when there is none.
+#[tauri::command]
+pub async fn databases_classifier(app: AppHandle) -> Result<Option<String>, String> {
+    blocking(app, |_| Ok(laya::find().map(|program| program.shown))).await
 }
 
 #[derive(Serialize)]
@@ -718,6 +733,7 @@ pub async fn databases_import(
             if let Some(old) = old {
                 details.project = old.details.project.clone();
                 details.agents = old.details.agents;
+                details.redact = old.details.redact;
             }
             let mut trouble = None;
             let password = match source.password {
@@ -808,6 +824,10 @@ fn agent_answer(
         });
     match action {
         "databases.schema" => {
+            if one.details.redact {
+                // A query usually follows, and loading takes some seconds.
+                let _ = state.laya.warm();
+            }
             let detail = match (schema, text("table")) {
                 (Some(schema), Some(table)) => {
                     let detail = catalog(state, id, None, |kind, run| {
@@ -849,8 +869,24 @@ fn agent_answer(
                 cell: number("maxChars", 1_000, 20_000) as usize,
             };
             let started = Instant::now();
-            let rows = state.run(id, schema, sql, &limits, None, None)?;
-            Ok(for_agent(&one.details.name, rows, started.elapsed()))
+            if !one.details.redact {
+                let rows = state.run(id, schema, sql, &limits, None, None)?;
+                return Ok(for_agent(&one.details.name, rows, started.elapsed()));
+            }
+            // It loads while the query runs. What went wrong shows when needed.
+            let _ = state.laya.warm();
+            let mut rows = state
+                .run(id, schema, sql, &limits, None, None)
+                .map_err(|error| privacy::redact_error(sql, &error))?;
+            let time = started.elapsed();
+            let report = privacy::redact(kind, sql, &mut rows, |samples| {
+                state.laya.judge(samples, started + ANSWER)
+            });
+            let mut answer = for_agent(&one.details.name, rows, time);
+            if let Some(note) = privacy_note(&report) {
+                answer["note"] = note.into();
+            }
+            Ok(answer)
         }
         _ => Err(format!("Unknown action: {action}")),
     }
@@ -892,6 +928,30 @@ fn pick<'a>(open: &'a [Connection], wanted: Option<&str>) -> Result<&'a Connecti
 
 /// Agents get at most this many characters of rows at once.
 const AGENT_CHARS: usize = 200_000;
+
+/// Tells an agent what it does not get to see.
+fn privacy_note(report: &privacy::Report) -> Option<String> {
+    let mut note = Vec::new();
+    if !report.hidden.is_empty() {
+        note.push(format!(
+            "These columns hold personal data, which was replaced: {}.",
+            report.hidden.join(", ")
+        ));
+    }
+    if let Some(problem) = &report.problem {
+        note.push(format!(
+            "These could not be checked for personal data and were replaced to be safe: {}. {problem}",
+            report.unjudged.join(", ")
+        ));
+    }
+    if note.is_empty() {
+        return None;
+    }
+    note.push(
+        "The user chose to keep personal data from you. Don't try to get it another way; counts, ids and conditions still work.".into(),
+    );
+    Some(note.join(" "))
+}
 
 fn for_agent(name: &str, rows: Rows, time: Duration) -> Value {
     let mut size = 0;
