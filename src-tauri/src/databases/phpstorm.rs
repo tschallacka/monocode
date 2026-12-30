@@ -197,6 +197,7 @@ fn address(jdbc: &str, project: &Path) -> Result<(Details, Option<String>), Stri
         ssh: None,
         project: None,
         agents: true,
+        redact: true,
     };
     if kind == Kind::Sqlite {
         let file = place.strip_prefix("file:").unwrap_or(place);

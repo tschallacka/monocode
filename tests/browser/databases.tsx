@@ -36,6 +36,7 @@ const base: DatabaseDetails = {
   user: "shop",
   tls: "prefer",
   agents: true,
+  redact: true,
   project: PROJECT,
 };
 let connections: DatabaseConnection[] = params.has("empty")
@@ -109,6 +110,8 @@ async function backend(command: string, args: Record<string, any>) {
   switch (command) {
     case "databases_list":
       return connections;
+    case "databases_classifier":
+      return params.has("empty") ? null : "/Users/me/git/laya-dev";
     case "databases_connect": {
       if (args.id === "live") {
         const answer = await new Promise<string | null>((resolve) => {

@@ -454,6 +454,7 @@ pub fn run() {
             jira::jira_issue_thread,
             jira::jira_issue_comment,
             databases::databases_list,
+            databases::databases_classifier,
             databases::databases_save,
             databases::databases_remove,
             databases::databases_connect,

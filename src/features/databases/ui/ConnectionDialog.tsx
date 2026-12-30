@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal } from "../../../shared/ui/Modal";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
@@ -76,6 +76,12 @@ export function ConnectionDialog({
     connection ? !connection.project : false,
   );
   const [agents, setAgents] = useState(connection?.agents ?? true);
+  const [redact, setRedact] = useState(connection?.redact ?? true);
+  // Null when there is none; undefined until that is known.
+  const [classifier, setClassifier] = useState<string | null>();
+  useEffect(() => {
+    databases.classifier().then(setClassifier, () => {});
+  }, []);
   const [busy, setBusy] = useState<"save" | "connect" | null>(null);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
@@ -98,6 +104,7 @@ export function ConnectionDialog({
       ssh: tunnel ? { ...ssh, port: port(ssh.port) } : null,
       project: shared ? null : (connection?.project ?? project),
       agents,
+      redact,
     };
     const valid = (value: number | null | undefined) =>
       value == null || (Number.isInteger(value) && value > 0 && value < 65536);
@@ -300,6 +307,17 @@ export function ConnectionDialog({
             hint="They can only read. What a query returns goes to the agent's provider."
             checked={agents}
             onChange={(event) => setAgents(event.target.checked)}
+          />
+          <CheckField
+            label="Hide personal data from agents"
+            hint={
+              classifier === null
+                ? "Email, address, phone, postal code and other personal columns are replaced. The classifier Laya was not found on this computer, so text it should judge is replaced too."
+                : `Email, address, phone, postal code and other personal columns are replaced. Laya judges the rest on this computer${classifier ? `, from ${classifier}` : ""}.`
+            }
+            checked={agents && redact}
+            disabled={!agents}
+            onChange={(event) => setRedact(event.target.checked)}
           />
           <CheckField
             label="Show it in every project"

@@ -151,6 +151,39 @@ test("asks for what SSH needs, and shows why it failed", async ({
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("hides personal data from agents unless turned off", async ({
+  page,
+}, info) => {
+  await page.goto("/tests/browser/databases.html");
+  const connection = page.getByRole("treeitem", { name: /Shop \(local\)/ });
+  await connection.click({ button: "right" });
+  const item = page.getByRole("menuitemcheckbox", {
+    name: "Hide Personal Data",
+  });
+  await expect(item).toBeChecked();
+  await page.screenshot({
+    path: info.outputPath("menu.png"),
+    animations: "disabled",
+  });
+  await item.click();
+  await expect
+    .poll(async () => (await asked(page, "databases_save"))[0]?.args.details)
+    .toMatchObject({ agents: true, redact: false });
+
+  await connection.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Change Connection" }).click();
+  const form = page.getByRole("dialog");
+  const hide = form.getByLabel("Hide personal data from agents");
+  await expect(hide).not.toBeChecked();
+  await expect(form.getByText("from /Users/me/git/laya-dev")).toBeVisible();
+  await hide.check();
+  await hide.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("hide.png") });
+  await form.getByLabel("Agents may query it").uncheck();
+  await expect(hide).toBeDisabled();
+  await expect(hide).not.toBeChecked();
+});
+
 test("adds a connection and imports from PhpStorm", async ({ page }, info) => {
   await page.goto("/tests/browser/databases.html?empty");
   await expect(page.getByText("MonoCode only reads")).toBeVisible();

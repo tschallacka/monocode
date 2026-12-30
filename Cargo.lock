@@ -2726,6 +2726,7 @@ dependencies = [
  "portable-pty",
  "postgres",
  "raw-window-handle",
+ "regex",
  "ring",
  "roxmltree",
  "rusqlite",

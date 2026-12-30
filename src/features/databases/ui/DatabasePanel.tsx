@@ -159,6 +159,13 @@ export function DatabasePanel({
           : item("connect", "Connect"),
         { kind: "sep" },
         item("agents", "Agents May Query It", { checked: one.agents }),
+        ...(one.agents
+          ? [
+              item("redact", "Hide Personal Data", {
+                checked: one.redact,
+              }),
+            ]
+          : []),
         { kind: "sep" },
         item("edit", "Change Connection…"),
         item("remove", "Remove Connection…", { danger: true }),
@@ -181,10 +188,15 @@ export function DatabasePanel({
     else if (id === "disconnect") {
       if (await attempt(one.id, () => databases.disconnect(one.id)))
         forgetConnection(one.id);
-    } else if (id === "agents") {
+    } else if (id === "agents" || id === "redact") {
       const { id: _id, connected, phpstorm, hasPassword, ...details } = one;
       void attempt(one.id, () =>
-        databases.save(one.id, { ...details, agents: !one.agents }),
+        databases.save(
+          one.id,
+          id === "agents"
+            ? { ...details, agents: !one.agents }
+            : { ...details, redact: !one.redact },
+        ),
       );
     } else if (id === "edit") setDialog({ kind: "form", connection: one });
     else if (id === "remove") {

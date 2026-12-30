@@ -69,16 +69,54 @@ pub fn has_cursor(sql: &str) -> bool {
     })
 }
 
+/// A part of a statement, without spaces and comments.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    /// A word, or a quoted name without its quotes.
+    Name(String),
+    /// A string without its quotes.
+    Text(String),
+    Mark(u8),
+}
+
+/// The parts of a statement that passed `check`; none for one that cannot be read.
+pub fn pieces(kind: Kind, sql: &str) -> Vec<Piece> {
+    let Ok(scan) = scan(kind, sql) else {
+        return Vec::new();
+    };
+    scan.parts
+        .into_iter()
+        .map(|(start, end)| {
+            let part = &sql[start..end];
+            let quote = part.chars().next().unwrap_or(' ');
+            let inner = || {
+                let inner = &part[1..part.len() - 1];
+                inner.replace(&format!("{quote}{quote}"), &quote.to_string())
+            };
+            match quote {
+                '`' => Piece::Name(inner()),
+                '"' if kind != Kind::Mysql => Piece::Name(inner()),
+                '"' | '\'' => Piece::Text(inner()),
+                '$' => Piece::Text(part.to_string()),
+                _ if is_word(part.as_bytes()[0]) => Piece::Name(part.to_string()),
+                _ => Piece::Mark(part.as_bytes()[0]),
+            }
+        })
+        .collect()
+}
+
 struct Scan {
     /// Words outside strings and comments, in upper case.
     words: Vec<String>,
+    /// Where each word, quoted part and mark starts and ends.
+    parts: Vec<(usize, usize)>,
     /// Where the statement ends, before its semicolon.
     end: usize,
 }
 
 fn scan(kind: Kind, sql: &str) -> Result<Scan, String> {
     let bytes = sql.as_bytes();
-    let mut words = Vec::new();
+    let (mut words, mut parts) = (Vec::new(), Vec::new());
     let mut end = None;
     let mut at = 0;
     while at < bytes.len() {
@@ -103,6 +141,7 @@ fn scan(kind: Kind, sql: &str) -> Result<Scan, String> {
         if end.is_some() {
             return Err("Run one statement at a time.".into());
         }
+        let start = at;
         match byte {
             b';' => {
                 end = Some(at);
@@ -121,7 +160,6 @@ fn scan(kind: Kind, sql: &str) -> Result<Scan, String> {
                 at = dollar_quoted(bytes, at)?;
             }
             _ if is_word(byte) => {
-                let start = at;
                 while at < bytes.len() && is_word(bytes[at]) {
                     at += 1;
                 }
@@ -129,9 +167,13 @@ fn scan(kind: Kind, sql: &str) -> Result<Scan, String> {
             }
             _ => at += 1,
         }
+        if byte != b';' {
+            parts.push((start, at));
+        }
     }
     Ok(Scan {
         words,
+        parts,
         end: end.unwrap_or(sql.len()),
     })
 }
